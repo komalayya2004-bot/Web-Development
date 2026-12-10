@@ -2,15 +2,27 @@
 
 **Internal – project design**
 
-**Task 4 | Release 1.0 | Draft v0.2 | 10 December 2026 | Pending mentor approval**
+**Task 4 | Release 1.0 | Draft v0.2 | 10 December 2026**
 
-Stock Control System for a multi-site inventory business
+**Document status:** Team reviewed, pending mentor/client approval
 
-Release 1.0 | Draft 0.2 | 10 December 2026
+**Team:** Team 3
+
+**Prepared by:** Deep Ankush Sawant
+
+**Scope:** Company-scoped database schema and immutable stock movement ledger
+
+**Database:** PostgreSQL
+
+**Figma design:** [View StockRoom Technical Design](https://www.figma.com/board/1ElhVYVFuF3Y2LeUEkpiCj/StockRoom-%E2%80%93-Technical-System-Design?node-id=0-1&t=dsvXYacT4mNNvXwg-1)
+
+Stock Control System for a multi-site inventory business.
 
 Prepared for the LogicVeda Technologies internship project team.
 
 Basis: project requirements and team design review.
+
+
 
 ### Document control
 
