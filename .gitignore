@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Environment files (keep the committed .env.example)
+.env
+.env.*
+!.env.example
+
+# Build output
+dist/
+build/
+
+# Logs and editor noise
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+*.local
