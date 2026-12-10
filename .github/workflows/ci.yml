@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Throwaway credentials for the CI-only database container.
+          POSTGRES_USER: stockroom
+          POSTGRES_PASSWORD: stockroom
+          POSTGRES_DB: stockroom
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stockroom -d stockroom"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://stockroom:stockroom@localhost:5432/stockroom
+      REDIS_URL: redis://localhost:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            api/package-lock.json
+            web/package-lock.json
+
+      - name: Install api dependencies
+        working-directory: api
+        run: npm ci
+
+      - name: Apply database migrations
+        working-directory: api
+        run: npx prisma migrate deploy
+
+      - name: Run api tests
+        working-directory: api
+        run: npm test
+
+      - name: Build api
+        working-directory: api
+        run: npm run build
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build web
+        working-directory: web
+        run: npm run build
