@@ -11,7 +11,7 @@ function App() {
   useEffect(() => {
     const controller = new AbortController()
 
-    fetch('/api/v1/health', { signal: controller.signal })
+    fetch(`${import.meta.env.VITE_API_URL ?? ''}/api/v1/health`, { signal: controller.signal })
       .then(async (res) => {
         const body: unknown = await res.json().catch(() => null)
         if (res.ok) {
