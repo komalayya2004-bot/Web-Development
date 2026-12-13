@@ -85,6 +85,44 @@ npm run dev
 - Web: http://localhost:5173 shows the StockRoom page and the API health result.
 - API health: http://localhost:4000/api/v1/health returns `{"status":"ok"}` with HTTP 200 when Postgres and Redis are reachable. Otherwise it returns HTTP 503 with the state of each dependency.
 
+## Ledger API
+
+The stock ledger is append-only: every stock change is a movement, and stock on hand is the sum of movements. Movements can never be edited or deleted; post a `REVERSAL` movement to correct one.
+
+Login is not built yet. Until it is, every ledger request must send the caller's company and user as headers (see `docs/decision-log.md`). Requests without them get 401.
+
+```bash
+COMPANY=<company uuid>
+USER=<user uuid in that company>
+
+# Record a movement (quantityBase is signed: positive adds, negative removes)
+curl -X POST http://localhost:4000/api/v1/movements \
+  -H "Content-Type: application/json" \
+  -H "x-company-id: $COMPANY" -H "x-user-id: $USER" \
+  -d '{"itemId":"<item uuid>","siteId":"<site uuid>","type":"RECEIPT","quantityBase":100,"reference":"PO-1042"}'
+
+# List movements, newest first (itemId, siteId and limit are optional)
+curl "http://localhost:4000/api/v1/movements?itemId=<item uuid>&siteId=<site uuid>" \
+  -H "x-company-id: $COMPANY" -H "x-user-id: $USER"
+
+# Stock on hand per site and grade
+curl "http://localhost:4000/api/v1/stock?productId=<item uuid>" \
+  -H "x-company-id: $COMPANY" -H "x-user-id: $USER"
+```
+
+Example stock response:
+
+```json
+{ "productId": "...", "sites": [ { "siteId": "...", "siteName": "Main yard", "good": 75, "seconds": 0, "scrap": 0 } ], "inTransit": 0 }
+```
+
+| Response | When |
+| -------- | ---- |
+| 401 | `x-company-id` or `x-user-id` missing, or the user is not in that company |
+| 404 `{"error":"Not found"}` | The item, site or movement belongs to another company or does not exist |
+| 409 `{"error":"Insufficient stock","available":n}` | The movement would take stock in that site and grade below zero |
+| 405 | `PUT`, `PATCH` or `DELETE` on a movement |
+
 ## API scripts
 
 | Script | What it does |
@@ -92,7 +130,7 @@ npm run dev
 | `npm run dev` | Start the API with `tsx` in watch mode |
 | `npm run build` | Compile TypeScript to `dist/` with `tsc` |
 | `npm start` | Run the compiled API from `dist/` |
-| `npm test` | Run Vitest tests (needs Postgres and Redis running) |
+| `npm test` | Run Vitest tests (needs Postgres and Redis running). The ledger tests truncate the Company, Site, User, Item and Movement tables in the database `DATABASE_URL` points at |
 | `npm run prisma:migrate` | `prisma migrate dev` |
 
 ## Project layout

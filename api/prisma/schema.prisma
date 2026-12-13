@@ -7,8 +7,106 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// Company, Site, User and Item are kept minimal on purpose. They will be
+// extended by their owning modules (orgs, auth, items).
+
 model Company {
   id        String   @id @default(uuid()) @db.Uuid
   name      String
   createdAt DateTime @default(now())
+
+  sites     Site[]
+  users     User[]
+  items     Item[]
+  movements Movement[]
+}
+
+model Site {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String
+  createdAt DateTime @default(now())
+
+  company   Company    @relation(fields: [companyId], references: [id])
+  movements Movement[]
+
+  @@index([companyId])
+}
+
+model User {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String
+  createdAt DateTime @default(now())
+
+  company   Company    @relation(fields: [companyId], references: [id])
+  movements Movement[]
+
+  @@index([companyId])
+}
+
+model Item {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  code      String
+  name      String
+  createdAt DateTime @default(now())
+
+  company   Company    @relation(fields: [companyId], references: [id])
+  movements Movement[]
+
+  @@unique([companyId, code])
+}
+
+enum MovementType {
+  OPENING
+  RECEIPT
+  ISSUE
+  TRANSFER_OUT
+  TRANSFER_IN
+  COUNT_ADJUSTMENT
+  REGRADE
+  CUT
+  OFFCUT
+  REVERSAL
+}
+
+enum StockGrade {
+  GOOD
+  SECONDS
+  SCRAP
+}
+
+// Append-only stock ledger. Rows are never updated or deleted: a database
+// trigger (see the "ledger" migration) rejects UPDATE and DELETE. Corrections
+// are new REVERSAL rows that point at the movement they reverse.
+model Movement {
+  id                 String       @id @default(uuid()) @db.Uuid
+  companyId          String       @db.Uuid
+  itemId             String       @db.Uuid
+  siteId             String       @db.Uuid
+  type               MovementType
+  grade              StockGrade   @default(GOOD)
+  // Signed: positive adds stock, negative removes stock.
+  quantityBase       Decimal      @db.Decimal(18, 3)
+  // Steel only, signed like quantityBase.
+  pieces             Int?
+  weightKg           Decimal?     @db.Decimal(18, 3)
+  enteredQuantity    Decimal?     @db.Decimal(18, 3)
+  enteredUnit        String?
+  reason             String?
+  // PO number, delivery slip, etc.
+  reference          String?
+  reversesMovementId String?      @db.Uuid
+  actorId            String       @db.Uuid
+  createdAt          DateTime     @default(now())
+
+  company    Company    @relation(fields: [companyId], references: [id])
+  item       Item       @relation(fields: [itemId], references: [id])
+  site       Site       @relation(fields: [siteId], references: [id])
+  actor      User       @relation(fields: [actorId], references: [id])
+  reverses   Movement?  @relation("MovementReversal", fields: [reversesMovementId], references: [id], onDelete: Restrict)
+  reversedBy Movement[] @relation("MovementReversal")
+
+  @@index([companyId, itemId, siteId, grade])
 }
