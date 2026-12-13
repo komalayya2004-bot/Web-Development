@@ -1,0 +1,87 @@
+﻿
+.stock-page {
+  padding: 25px;
+  color: #1e293b;
+}
+
+.stock-page h2 {
+  margin-bottom: 10px;
+  font-size: 26px;
+}
+
+.stock-page p {
+  color: #64748b;
+  margin-bottom: 25px;
+}
+
+.product-selector {
+  background: white;
+  padding: 20px;
+  border-radius: 10px;
+  margin-bottom: 20px;
+}
+
+.product-selector label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.product-selector select {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 16px;
+  background: white;
+  color: #1e293b;
+}
+
+.total-stock-card {
+  background: white;
+  padding: 25px;
+  border-radius: 10px;
+  margin-bottom: 25px;
+  border-left: 5px solid #2563eb;
+}
+
+.total-stock-card h3 {
+  color: #64748b;
+  font-size: 16px;
+}
+
+.total-stock-card h1 {
+  color: #2563eb;
+  margin-top: 10px;
+  font-size: 32px;
+}
+
+.stock-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: white;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.stock-table th {
+  background: #1e293b;
+  color: white;
+  padding: 15px;
+  text-align: left;
+}
+
+.stock-table td {
+  padding: 15px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.stock-table tr:hover {
+  background: #f8fafc;
+}
+
+.stock-quantity {
+  color: #16a34a;
+  font-weight: bold;
+  font-size: 18px;
+}
