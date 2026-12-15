@@ -1,47 +1,85 @@
-import { useEffect, useState } from 'react'
-
-type HealthState =
-  | { kind: 'loading' }
-  | { kind: 'ok'; httpStatus: number; body: unknown }
-  | { kind: 'error'; message: string; httpStatus?: number; body?: unknown }
+import { useState } from 'react';
+import type { LoginResponse } from './types/api';
+import ApiHealth from './components/ApiHealth';
+import Dashboard from './components/Dashboard';
+import Login from './pages/Login';
 
 function App() {
-  const [health, setHealth] = useState<HealthState>({ kind: 'loading' })
+  const [demoMode, setDemoMode] = useState(false);
 
-  useEffect(() => {
-    const controller = new AbortController()
+  const [session, setSession] =
+    useState<LoginResponse | null>(null);
 
-    fetch(`${import.meta.env.VITE_API_URL ?? ''}/api/v1/health`, { signal: controller.signal })
-      .then(async (res) => {
-        const body: unknown = await res.json().catch(() => null)
-        if (res.ok) {
-          setHealth({ kind: 'ok', httpStatus: res.status, body })
-        } else {
-          setHealth({ kind: 'error', message: `HTTP ${res.status}`, httpStatus: res.status, body })
-        }
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return
-        setHealth({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
-      })
+  function handleLogout() {
+    setSession(null);
+    setDemoMode(false);
+  }
 
-    return () => controller.abort()
-  }, [])
+  if (session) {
+    return (
+      <Dashboard
+        user={session.user}
+        token={session.token}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  if (demoMode) {
+    return (
+      <>
+        <div style={{ padding: '16px 24px', backgroundColor: '#f1f5f9' }}>
+  <button
+    onClick={() => setDemoMode(false)}
+    style={{
+      backgroundColor: '#172554',
+      color: 'white',
+      padding: '10px 18px',
+      border: 'none',
+      borderRadius: '8px',
+      cursor: 'pointer',
+      fontSize: '14px',
+      fontWeight: 600,
+    }}
+  >
+    ← Back to API Health
+  </button>
+</div>
+
+        <Login onLogin={setSession} />
+      </>
+    );
+  }
 
   return (
-    <main className="page">
-      <h1>StockRoom</h1>
-      <section className="card">
-        <h2>API health</h2>
-        {health.kind === 'loading' && <p>Checking…</p>}
-        {health.kind === 'ok' && <p className="status ok">API is healthy</p>}
-        {health.kind === 'error' && <p className="status error">API check failed: {health.message}</p>}
-        {health.kind !== 'loading' && 'body' in health && health.body !== undefined && (
-          <pre>{JSON.stringify(health.body, null, 2)}</pre>
-        )}
-      </section>
-    </main>
-  )
+    <>
+      <ApiHealth />
+
+      <div style={{
+        textAlign: 'center',
+        padding: '20px',
+      }}>
+        <button
+          onClick={() => setDemoMode(true)}
+          style={{
+            backgroundColor: '#2563eb',
+            color: 'white',
+            padding: '12px 24px',
+            border: 'none',
+            borderRadius: '8px',
+            cursor: 'pointer',
+            fontSize: '16px',
+          }}
+        >
+          Open StockRoom Demo
+        </button>
+
+        <p>
+          Explore the inventory interface using fictional data.
+        </p>
+      </div>
+    </>
+  );
 }
 
-export default App
+export default App;

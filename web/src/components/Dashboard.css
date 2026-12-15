@@ -1,0 +1,122 @@
+﻿.dashboard-layout {
+  display: flex;
+  min-height: 100vh;
+  background-color: #f1f5f9;
+}
+
+.sidebar {
+  width: 240px;
+  flex-shrink: 0;
+  background-color: #172554;
+  color: white;
+  padding: 25px 15px;
+}
+
+.sidebar h2 {
+  color: white;
+  text-align: center;
+  margin-bottom: 35px;
+}
+
+.sidebar nav {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sidebar button {
+  width: 100%;
+  text-align: left;
+  background-color: transparent;
+  color: white;
+  padding: 14px 16px;
+  margin: 0;
+  border: none;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.sidebar button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+
+.sidebar button:hover,
+.sidebar button.active {
+  background-color: #2563eb;
+}
+
+.dashboard-main {
+  flex: 1;
+  min-width: 0;
+  padding: 30px;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background-color: white;
+  padding: 15px 20px;
+  border-radius: 10px;
+  margin-bottom: 25px;
+}
+
+.dashboard-main h1 {
+  font-size: 32px;
+  color: #1e293b;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  margin-top: 25px;
+}
+
+.stat-card {
+  background-color: white;
+  padding: 25px;
+  border-radius: 12px;
+  box-shadow: 0 3px 10px #00000010;
+}
+
+.stat-card h3 {
+  color: #64748b;
+  font-size: 16px;
+}
+
+.stat-card h2 {
+  color: #2563eb;
+  font-size: 32px;
+}
+
+.locations-card {
+  background-color: white;
+  padding: 25px;
+  margin-top: 25px;
+  border-radius: 12px;
+}
+
+.locations-card ul {
+  list-style: none;
+  padding: 0;
+}
+
+.locations-card li {
+  padding: 15px 0;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.sidebar .logout-btn {
+  background-color: #dc2626;
+  color: white;
+  margin-top: 20px;
+}
+
+.sidebar .logout-btn:hover {
+  background-color: #b91c1c;
+}
