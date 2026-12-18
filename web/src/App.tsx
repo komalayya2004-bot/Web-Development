@@ -5,14 +5,29 @@ import Dashboard from './components/Dashboard';
 import Login from './pages/Login';
 
 function App() {
-  const [demoMode, setDemoMode] = useState(false);
-
+  const [showLogin, setShowLogin] = useState(false);
   const [session, setSession] =
     useState<LoginResponse | null>(null);
 
+  const [sessionMessage, setSessionMessage] = useState('');
+
+  function handleLogin(newSession: LoginResponse) {
+    setSessionMessage('');
+    setSession(newSession);
+  }
+
   function handleLogout() {
     setSession(null);
-    setDemoMode(false);
+    setSessionMessage('');
+    setShowLogin(true);
+  }
+
+  function handleSessionExpired() {
+    setSession(null);
+    setSessionMessage(
+      'Your session is no longer valid. Please sign in again.'
+    );
+    setShowLogin(true);
   }
 
   if (session) {
@@ -21,32 +36,47 @@ function App() {
         user={session.user}
         token={session.token}
         onLogout={handleLogout}
+        onSessionExpired={handleSessionExpired}
       />
     );
   }
 
-  if (demoMode) {
+  if (showLogin) {
     return (
       <>
-        <div style={{ padding: '16px 24px', backgroundColor: '#f1f5f9' }}>
-  <button
-    onClick={() => setDemoMode(false)}
-    style={{
-      backgroundColor: '#172554',
-      color: 'white',
-      padding: '10px 18px',
-      border: 'none',
-      borderRadius: '8px',
-      cursor: 'pointer',
-      fontSize: '14px',
-      fontWeight: 600,
-    }}
-  >
-    ← Back to API Health
-  </button>
-</div>
+        <div
+          style={{
+            padding: '16px 24px',
+            backgroundColor: '#f1f5f9',
+          }}
+        >
+          <button
+            onClick={() => {
+              setShowLogin(false);
+              setSessionMessage('');
+            }}
+            style={{
+              backgroundColor: '#172554',
+              color: 'white',
+              padding: '10px 18px',
+              border: 'none',
+              borderRadius: '8px',
+              cursor: 'pointer',
+              fontSize: '14px',
+              fontWeight: 600,
+            }}
+          >
+            Back to API Health
+          </button>
 
-        <Login onLogin={setSession} />
+          {sessionMessage && (
+            <p role="alert" style={{ color: '#b45309' }}>
+              {sessionMessage}
+            </p>
+          )}
+        </div>
+
+        <Login onLogin={handleLogin} />
       </>
     );
   }
@@ -55,28 +85,28 @@ function App() {
     <>
       <ApiHealth />
 
-      <div style={{
-        textAlign: 'center',
-        padding: '20px',
-      }}>
+      <div
+        style={{
+          textAlign: 'center',
+          padding: '24px',
+        }}
+      >
         <button
-          onClick={() => setDemoMode(true)}
+          onClick={() => setShowLogin(true)}
           style={{
-            backgroundColor: '#2563eb',
+            backgroundColor: '#172554',
             color: 'white',
             padding: '12px 24px',
             border: 'none',
             borderRadius: '8px',
             cursor: 'pointer',
-            fontSize: '16px',
+            fontWeight: 600,
           }}
         >
-          Open StockRoom Demo
+          Open StockRoom
         </button>
 
-        <p>
-          Explore the inventory interface using fictional data.
-        </p>
+        <p>Staging Environment - Test data only.</p>
       </div>
     </>
   );

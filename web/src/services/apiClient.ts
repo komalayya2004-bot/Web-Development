@@ -1,5 +1,6 @@
-
-const API_BASE_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')
+const API_BASE_URL = (
+  import.meta.env.VITE_API_URL ?? ''
+).replace(/\/+$/, '')
 
 export class ApiError extends Error {
   readonly status: number
@@ -50,15 +51,28 @@ export async function apiRequest<T>(
   const data: unknown = await response.json().catch(() => null)
 
   if (!response.ok) {
-    const message =
-      typeof data === 'object' &&
-      data !== null &&
-      'message' in data &&
-      typeof data.message === 'string'
-        ? data.message
-        : `API request failed: HTTP ${response.status}`
+    let message = `API request failed: HTTP ${response.status}`
+
+    if (typeof data === 'object' && data !== null) {
+      if ('error' in data && typeof data.error === 'string') {
+        message = data.error
+      } else if (
+        'message' in data &&
+        typeof data.message === 'string'
+      ) {
+        message = data.message
+      }
+    }
 
     throw new ApiError(message, response.status, data)
+  }
+
+  if (data === null) {
+    throw new ApiError(
+      'Invalid API response',
+      response.status,
+      data,
+    )
   }
 
   return data as T

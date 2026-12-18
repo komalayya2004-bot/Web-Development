@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { LoginResponse } from '../types/api';
-import { login } from '../services/mockApi';
+import { login } from '../services/inventoryApi';
 import './Login.css';
 
 interface LoginProps {
@@ -16,17 +16,24 @@ function Login({ onLogin }: LoginProps) {
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
+    if (loading) return;
+
     setLoading(true);
     setError('');
 
     try {
-      const session = await login({ email, password });
+      const session = await login({
+        email: email.trim(),
+        password,
+      });
+
       onLogin(session);
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Login failed'
+          : 'Login failed. Please try again.'
       );
     } finally {
       setLoading(false);
@@ -41,8 +48,7 @@ function Login({ onLogin }: LoginProps) {
         <p>Inventory Management System</p>
 
         <div className="demo-notice">
-          Demo Mode — Fictional data only.
-          This is not real authentication.
+          Staging Environment - Test data only.
         </div>
 
         <form onSubmit={handleSubmit}>
@@ -57,6 +63,8 @@ function Login({ onLogin }: LoginProps) {
             placeholder="Enter your email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            autoComplete="username"
+            disabled={loading}
             required
           />
 
@@ -70,6 +78,8 @@ function Login({ onLogin }: LoginProps) {
             placeholder="Enter your password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            disabled={loading}
             required
           />
 
@@ -80,16 +90,10 @@ function Login({ onLogin }: LoginProps) {
           )}
 
           <button type="submit" disabled={loading}>
-            {loading ? 'Logging in...' : 'Demo Login'}
+            {loading ? 'Logging in...' : 'Sign In'}
           </button>
 
         </form>
-
-        <div className="demo-credentials">
-          <strong>Demo Credentials</strong>
-          <p>Email: demo@example.com</p>
-          <p>Password: demo123</p>
-        </div>
 
       </div>
     </div>
