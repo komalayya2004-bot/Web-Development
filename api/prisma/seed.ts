@@ -1,0 +1,178 @@
+// Sample data for local development and staging. Run with: npm run seed
+// Safe to run more than once: rows are matched by name, email or code, and
+// opening stock is skipped where it already exists.
+//
+// NEVER run against production: every user gets the same known password.
+import { MovementType, StockGrade, UserRole } from '@prisma/client';
+import { prisma } from '../src/lib/prisma.js';
+import { hashPassword } from '../src/modules/auth/auth.service.js';
+import { createMovement } from '../src/modules/ledger/ledger.service.js';
+
+const TEST_PASSWORD = 'Test@1234';
+
+const KOVAI_SITES = [
+  'Gandhipuram Showroom',
+  'Saibaba Colony Showroom',
+  'Singanallur Showroom',
+  'Ukkadam Yard',
+  'Kalapatti Yard',
+] as const;
+type KovaiSite = (typeof KOVAI_SITES)[number];
+
+const KOVAI_USERS: { email: string; name: string; role: UserRole; sites: readonly KovaiSite[] }[] = [
+  { email: 'admin@kovai.test', name: 'Kovai Admin', role: UserRole.ADMIN, sites: KOVAI_SITES },
+  { email: 'yard@kovai.test', name: 'Kovai Yard Supervisor', role: UserRole.YARD_SUPERVISOR, sites: ['Ukkadam Yard', 'Kalapatti Yard'] },
+  { email: 'purchase@kovai.test', name: 'Kovai Purchase', role: UserRole.PURCHASE, sites: ['Ukkadam Yard'] },
+  { email: 'manager@kovai.test', name: 'Kovai Showroom Manager', role: UserRole.SHOWROOM_MANAGER, sites: ['Gandhipuram Showroom', 'Saibaba Colony Showroom'] },
+  { email: 'staff@kovai.test', name: 'Kovai Showroom Staff', role: UserRole.SHOWROOM_STAFF, sites: ['Gandhipuram Showroom'] },
+  { email: 'viewer@kovai.test', name: 'Kovai Viewer', role: UserRole.VIEWER, sites: ['Singanallur Showroom'] },
+];
+
+const KOVAI_ITEMS = [
+  { code: 'TMT-12-FE500D', name: 'TMT 12mm Fe500D', category: 'Steel', baseUnit: 'KG' },
+  { code: 'TMT-16-FE500D', name: 'TMT 16mm Fe500D', category: 'Steel', baseUnit: 'KG' },
+  { code: 'BIND-WIRE-20G', name: 'Binding Wire 20 Gauge', category: 'Steel', baseUnit: 'KG' },
+  { code: 'CEM-PPC-50', name: 'Cement PPC 50kg', category: 'Cement', baseUnit: 'BAG' },
+  { code: 'CEM-OPC53-50', name: 'Cement OPC 53 Grade 50kg', category: 'Cement', baseUnit: 'BAG' },
+  { code: 'PVC-1IN-6M', name: 'PVC Pipe 1in 6m', category: 'Plumbing', baseUnit: 'NOS' },
+  { code: 'TILE-VIT-600-IVORY', name: 'Vitrified Tile 600x600 Ivory', category: 'Tiles', baseUnit: 'BOX' },
+  { code: 'GRANITE-BLACK', name: 'Black Granite Slab', category: 'Stone', baseUnit: 'SQFT' },
+  { code: 'PAINT-EMUL-20L', name: 'Interior Emulsion Paint 20L', category: 'Paint', baseUnit: 'LTR' },
+  { code: 'WIRE-1.5SQMM', name: 'Copper Wire 1.5 sq mm', category: 'Electrical', baseUnit: 'MTR' },
+];
+
+const KOVAI_OPENING_STOCK: { code: string; site: KovaiSite; quantity: number; grade?: StockGrade }[] = [
+  { code: 'TMT-12-FE500D', site: 'Ukkadam Yard', quantity: 5000 },
+  { code: 'TMT-12-FE500D', site: 'Kalapatti Yard', quantity: 2500 },
+  { code: 'TMT-16-FE500D', site: 'Ukkadam Yard', quantity: 3200.5 },
+  { code: 'CEM-PPC-50', site: 'Gandhipuram Showroom', quantity: 200 },
+  { code: 'CEM-PPC-50', site: 'Ukkadam Yard', quantity: 500 },
+  { code: 'CEM-PPC-50', site: 'Singanallur Showroom', quantity: 150 },
+  { code: 'PVC-1IN-6M', site: 'Gandhipuram Showroom', quantity: 120 },
+  { code: 'PVC-1IN-6M', site: 'Saibaba Colony Showroom', quantity: 80 },
+  { code: 'TILE-VIT-600-IVORY', site: 'Gandhipuram Showroom', quantity: 60 },
+  { code: 'TILE-VIT-600-IVORY', site: 'Saibaba Colony Showroom', quantity: 40 },
+  { code: 'TILE-VIT-600-IVORY', site: 'Gandhipuram Showroom', quantity: 8, grade: StockGrade.SECONDS },
+  { code: 'PAINT-EMUL-20L', site: 'Saibaba Colony Showroom', quantity: 100 },
+];
+
+async function upsertCompany(name: string) {
+  return (await prisma.company.findFirst({ where: { name } })) ?? prisma.company.create({ data: { name } });
+}
+
+async function upsertSite(companyId: string, name: string) {
+  return (
+    (await prisma.site.findFirst({ where: { companyId, name } })) ??
+    prisma.site.create({ data: { companyId, name } })
+  );
+}
+
+async function upsertUser(
+  companyId: string,
+  passwordHash: string,
+  user: { email: string; name: string; role: UserRole },
+  siteIds: string[],
+) {
+  const email = user.email.toLowerCase();
+  const data = { companyId, name: user.name, role: user.role, passwordHash, active: true };
+  const saved = await prisma.user.upsert({ where: { email }, create: { email, ...data }, update: data });
+  await prisma.userSite.createMany({
+    data: siteIds.map((siteId) => ({ userId: saved.id, siteId })),
+    skipDuplicates: true,
+  });
+  return saved;
+}
+
+async function upsertItem(
+  companyId: string,
+  item: { code: string; name: string; category?: string; baseUnit: string },
+) {
+  const data = { name: item.name, category: item.category, baseUnit: item.baseUnit, active: true };
+  return prisma.item.upsert({
+    where: { companyId_code: { companyId, code: item.code } },
+    create: { companyId, code: item.code, ...data },
+    update: data,
+  });
+}
+
+async function postOpening(
+  ctx: { companyId: string; userId: string; role: UserRole },
+  itemId: string,
+  siteId: string,
+  quantity: number,
+  grade: StockGrade = StockGrade.GOOD,
+): Promise<boolean> {
+  const exists = await prisma.movement.findFirst({
+    where: { companyId: ctx.companyId, itemId, siteId, grade, type: MovementType.OPENING },
+    select: { id: true },
+  });
+  if (exists) return false;
+
+  await createMovement(ctx, {
+    itemId,
+    siteId,
+    type: MovementType.OPENING,
+    grade,
+    quantityBase: quantity,
+    reason: 'Opening stock (sample data)',
+  });
+  return true;
+}
+
+async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Refusing to seed: NODE_ENV is production. Seed data is for local and staging only.');
+  }
+
+  const passwordHash = await hashPassword(TEST_PASSWORD);
+
+  // Kovai Build Mart
+  const kovai = await upsertCompany('Kovai Build Mart');
+  const sites = new Map<KovaiSite, string>();
+  for (const name of KOVAI_SITES) {
+    sites.set(name, (await upsertSite(kovai.id, name)).id);
+  }
+  const siteId = (name: KovaiSite) => sites.get(name)!;
+
+  const users = new Map<string, string>();
+  for (const user of KOVAI_USERS) {
+    const saved = await upsertUser(kovai.id, passwordHash, user, user.sites.map(siteId));
+    users.set(user.email, saved.id);
+  }
+
+  const items = new Map<string, string>();
+  for (const item of KOVAI_ITEMS) {
+    items.set(item.code, (await upsertItem(kovai.id, item)).id);
+  }
+
+  const adminCtx = { companyId: kovai.id, userId: users.get('admin@kovai.test')!, role: UserRole.ADMIN };
+  let posted = 0;
+  for (const line of KOVAI_OPENING_STOCK) {
+    if (await postOpening(adminCtx, items.get(line.code)!, siteId(line.site), line.quantity, line.grade)) posted++;
+  }
+
+  // Demo Company B: proves companies are kept apart.
+  const companyB = await upsertCompany('Demo Company B');
+  const bSite = await upsertSite(companyB.id, 'Demo Warehouse');
+  const bUser = await upsertUser(
+    companyB.id,
+    passwordHash,
+    { email: 'admin@companyb.test', name: 'Company B Admin', role: UserRole.ADMIN },
+    [bSite.id],
+  );
+  const bItem = await upsertItem(companyB.id, { code: 'DEMO-CEM-50', name: 'Demo Cement 50kg', category: 'Cement', baseUnit: 'BAG' });
+  if (await postOpening({ companyId: companyB.id, userId: bUser.id, role: UserRole.ADMIN }, bItem.id, bSite.id, 25)) posted++;
+
+  console.log(
+    `Seeded Kovai Build Mart (${KOVAI_SITES.length} sites, ${KOVAI_USERS.length} users, ${KOVAI_ITEMS.length} items) ` +
+      `and Demo Company B. Opening movements posted this run: ${posted}.`,
+  );
+  console.log(`All test users log in with password ${TEST_PASSWORD}.`);
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());

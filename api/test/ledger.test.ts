@@ -4,32 +4,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/prisma.js';
 import { redis } from '../src/lib/redis.js';
-
-interface Tenant {
-  companyId: string;
-  userId: string;
-  siteId: string;
-  itemId: string;
-  headers: Record<string, string>;
-}
+import { signToken } from '../src/modules/auth/auth.service.js';
+import { createTenant, resetDatabase, type Tenant } from './helpers.js';
 
 let server: Server;
 let a: Tenant;
 let b: Tenant;
-
-async function createTenant(name: string): Promise<Tenant> {
-  const company = await prisma.company.create({ data: { name } });
-  const user = await prisma.user.create({ data: { companyId: company.id, name: `${name} storekeeper` } });
-  const site = await prisma.site.create({ data: { companyId: company.id, name: `${name} yard` } });
-  const item = await prisma.item.create({ data: { companyId: company.id, code: 'TILE-600', name: 'Tile 600x600' } });
-  return {
-    companyId: company.id,
-    userId: user.id,
-    siteId: site.id,
-    itemId: item.id,
-    headers: { 'x-company-id': company.id, 'x-user-id': user.id },
-  };
-}
 
 function postMovement(t: Tenant, body: Record<string, unknown>) {
   return request(server)
@@ -56,11 +36,9 @@ describe('ledger API', () => {
   });
 
   beforeEach(async () => {
-    // Movement rows reject DELETE (trigger), so clean up with TRUNCATE, which
-    // row-level triggers do not fire on.
-    await prisma.$executeRawUnsafe('TRUNCATE "Movement", "Item", "Site", "User", "Company" CASCADE');
-    a = await createTenant('Company A');
-    b = await createTenant('Company B');
+    await resetDatabase();
+    a = await createTenant(server, 'Company A');
+    b = await createTenant(server, 'Company B');
   });
 
   afterAll(async () => {
@@ -100,7 +78,7 @@ describe('ledger API', () => {
     expect(after).toEqual(before);
   });
 
-  it('stores the actor from the x-user-id header and a createdAt timestamp', async () => {
+  it('stores the logged-in user as the actor and a createdAt timestamp', async () => {
     const startedAt = Date.now();
 
     const res = await postMovement(a, { quantityBase: 12.5 });
@@ -124,8 +102,25 @@ describe('ledger API', () => {
     expect(await prisma.movement.count()).toBe(0);
   });
 
-  it('returns 401 without the identity headers', async () => {
-    const res = await request(server).post('/api/v1/movements').send({});
+  it('returns 401 without a valid token', async () => {
+    const withoutToken = [
+      request(server).post('/api/v1/movements').send({}),
+      request(server).get('/api/v1/movements'),
+      request(server).get('/api/v1/stock').query({ productId: a.itemId }),
+      // The old temporary headers no longer authenticate anything.
+      request(server).get('/api/v1/movements').set({ 'x-company-id': a.companyId, 'x-user-id': a.userId }),
+      request(server).get('/api/v1/movements').set('Authorization', `Bearer ${a.token}x`),
+    ];
+    for (const res of await Promise.all(withoutToken)) {
+      expect(res.status).toBe(401);
+    }
+  });
+
+  it('returns 401 for a deactivated user even with an unexpired token', async () => {
+    await prisma.user.update({ where: { id: a.userId }, data: { active: false } });
+
+    const res = await getStock(a);
+
     expect(res.status).toBe(401);
   });
 
@@ -186,8 +181,9 @@ describe('ledger API', () => {
     expect(list.status).toBe(200);
     expect(list.body).toEqual([]);
 
-    // A user of company B cannot claim to be in company A.
-    const spoofed = await getStock({ ...a, headers: { 'x-company-id': a.companyId, 'x-user-id': b.userId } });
+    // A validly signed token that puts company B's user in company A is rejected.
+    const forged = signToken({ userId: b.userId, companyId: a.companyId, role: 'ADMIN' });
+    const spoofed = await getStock({ ...a, headers: { Authorization: `Bearer ${forged}` } });
     expect(spoofed.status).toBe(401);
   });
 
