@@ -36,6 +36,8 @@ jobs:
     env:
       DATABASE_URL: postgresql://stockroom:stockroom@localhost:5432/stockroom
       REDIS_URL: redis://localhost:6379
+      # Test-only value for the CI database; not used anywhere else.
+      JWT_SECRET: ci-test-jwt-secret-not-for-real-use
 
     steps:
       - uses: actions/checkout@v4

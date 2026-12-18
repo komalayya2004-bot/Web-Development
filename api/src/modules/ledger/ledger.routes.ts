@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { notFound } from '../../lib/http-error.js';
 import { createMovementSchema, listMovementsQuerySchema, stockQuerySchema } from './ledger.schemas.js';
 import { createMovement, getMovement, getStock, listMovements } from './ledger.service.js';
-import { getRequestContext } from './request-context.js';
+import { getRequestContext } from '../auth/request-context.js';
 
 const IMMUTABLE_MESSAGE = 'Movements cannot be changed. Post a reversal instead.';
 
