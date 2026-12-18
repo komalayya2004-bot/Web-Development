@@ -13,4 +13,5 @@ export const config = {
   webOrigin: process.env.WEB_ORIGIN ?? 'http://localhost:5173',
   databaseUrl: required('DATABASE_URL'),
   redisUrl: required('REDIS_URL'),
+  jwtSecret: required('JWT_SECRET'),
 };

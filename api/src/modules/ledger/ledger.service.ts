@@ -4,7 +4,7 @@ import { Prisma, StockGrade, type Movement } from '@prisma/client';
 import { HttpError, notFound } from '../../lib/http-error.js';
 import { prisma } from '../../lib/prisma.js';
 import type { CreateMovementInput, ListMovementsQuery } from './ledger.schemas.js';
-import type { RequestContext } from './request-context.js';
+import type { RequestContext } from '../auth/request-context.js';
 
 // 50+ concurrent writers on one stock bucket queue on the advisory lock, so
 // allow more than Prisma's defaults (2s wait for a connection, 5s per tx).

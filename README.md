@@ -34,12 +34,15 @@ cd ..
 Copy-Item api\.env.example api\.env
 ```
 
-Edit `api/.env` and set `DATABASE_URL` and `REDIS_URL`. For the Docker services below, the local dev values are:
+Edit `api/.env` and set `DATABASE_URL`, `REDIS_URL` and `JWT_SECRET`. For the Docker services below, the local dev values are:
 
 ```
 DATABASE_URL=postgresql://stockroom:stockroom@localhost:5432/stockroom
 REDIS_URL=redis://localhost:6379
+JWT_SECRET=<a long random string>
 ```
+
+`JWT_SECRET` signs login tokens. Use a different random value in every environment; changing it logs everyone out.
 
 `api/.env` is git-ignored. Never commit it.
 
@@ -66,6 +69,29 @@ npm run prisma:migrate
 
 This runs `prisma migrate dev`, which applies pending migrations and creates new ones when `prisma/schema.prisma` changes. In CI and production, use `npx prisma migrate deploy`.
 
+### Sample data (local and staging only)
+
+```powershell
+cd api
+npm run seed
+```
+
+This creates the company "Kovai Build Mart" (3 showrooms and 2 yards, 10 items, opening stock) and "Demo Company B" (1 site, 1 user, 1 item). It is safe to run again: nothing is duplicated. It refuses to run when `NODE_ENV=production`.
+
+`npm test` empties these tables, so run `npm run seed` again after running the tests locally.
+
+Test logins, all with password `Test@1234`:
+
+| Email | Role | Sites |
+| ----- | ---- | ----- |
+| admin@kovai.test | ADMIN | All 5 |
+| yard@kovai.test | YARD_SUPERVISOR | Ukkadam Yard, Kalapatti Yard |
+| purchase@kovai.test | PURCHASE | Ukkadam Yard |
+| manager@kovai.test | SHOWROOM_MANAGER | Gandhipuram Showroom, Saibaba Colony Showroom |
+| staff@kovai.test | SHOWROOM_STAFF | Gandhipuram Showroom |
+| viewer@kovai.test | VIEWER | Singanallur Showroom |
+| admin@companyb.test | ADMIN (Demo Company B) | Demo Warehouse |
+
 ## 5. Run the API and the web app
 
 Open two terminals.
@@ -89,25 +115,39 @@ npm run dev
 
 The stock ledger is append-only: every stock change is a movement, and stock on hand is the sum of movements. Movements can never be edited or deleted; post a `REVERSAL` movement to correct one.
 
-Login is not built yet. Until it is, every ledger request must send the caller's company and user as headers (see `docs/decision-log.md`). Requests without them get 401.
+Every route except `/health` and `/auth/login` needs a login token in the `Authorization: Bearer <token>` header. Tokens expire after 12 hours; then log in again.
 
 ```bash
-COMPANY=<company uuid>
-USER=<user uuid in that company>
+# Log in (returns { token, user: { id, name, role, siteIds } })
+curl -X POST http://localhost:4000/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@kovai.test","password":"Test@1234"}'
+
+TOKEN=<token from the login response>
+
+# Search products by part of the name or code (active items, at most 50, sorted by name)
+curl "http://localhost:4000/api/v1/products?search=cement" \
+  -H "Authorization: Bearer $TOKEN"
+
+# Stock on hand per site and grade
+curl "http://localhost:4000/api/v1/stock?productId=<product id>" \
+  -H "Authorization: Bearer $TOKEN"
 
 # Record a movement (quantityBase is signed: positive adds, negative removes)
 curl -X POST http://localhost:4000/api/v1/movements \
   -H "Content-Type: application/json" \
-  -H "x-company-id: $COMPANY" -H "x-user-id: $USER" \
-  -d '{"itemId":"<item uuid>","siteId":"<site uuid>","type":"RECEIPT","quantityBase":100,"reference":"PO-1042"}'
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"itemId":"<product id>","siteId":"<site id>","type":"RECEIPT","quantityBase":100,"reference":"PO-1042"}'
 
 # List movements, newest first (itemId, siteId and limit are optional)
-curl "http://localhost:4000/api/v1/movements?itemId=<item uuid>&siteId=<site uuid>" \
-  -H "x-company-id: $COMPANY" -H "x-user-id: $USER"
+curl "http://localhost:4000/api/v1/movements?itemId=<product id>&siteId=<site id>" \
+  -H "Authorization: Bearer $TOKEN"
+```
 
-# Stock on hand per site and grade
-curl "http://localhost:4000/api/v1/stock?productId=<item uuid>" \
-  -H "x-company-id: $COMPANY" -H "x-user-id: $USER"
+Example products response:
+
+```json
+[ { "id": "...", "code": "CEM-PPC-50", "name": "Cement PPC 50kg", "baseUnit": "BAG" } ]
 ```
 
 Example stock response:
@@ -118,7 +158,8 @@ Example stock response:
 
 | Response | When |
 | -------- | ---- |
-| 401 | `x-company-id` or `x-user-id` missing, or the user is not in that company |
+| 401 `{"error":"Invalid email or password"}` | Login with a wrong email or password, or for an inactive user |
+| 401 `{"error":"Unauthenticated"}` | Token missing, invalid or expired, or the user is inactive |
 | 404 `{"error":"Not found"}` | The item, site or movement belongs to another company or does not exist |
 | 409 `{"error":"Insufficient stock","available":n}` | The movement would take stock in that site and grade below zero |
 | 405 | `PUT`, `PATCH` or `DELETE` on a movement |
@@ -132,6 +173,7 @@ Example stock response:
 | `npm start` | Run the compiled API from `dist/` |
 | `npm test` | Run Vitest tests (needs Postgres and Redis running). The ledger tests truncate the Company, Site, User, Item and Movement tables in the database `DATABASE_URL` points at |
 | `npm run prisma:migrate` | `prisma migrate dev` |
+| `npm run seed` | Load sample data (local and staging only) |
 
 ## Project layout
 
