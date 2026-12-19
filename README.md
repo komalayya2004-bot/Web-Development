@@ -76,11 +76,37 @@ cd api
 npm run seed
 ```
 
-This creates the company "Kovai Build Mart" (3 showrooms and 2 yards, 10 items, opening stock) and "Demo Company B" (1 site, 1 user, 1 item). It is safe to run again: nothing is duplicated. It refuses to run when `NODE_ENV=production`.
+This creates the company "Kovai Build Mart" (3 showrooms and 2 yards, 10 items, opening stock) and "Demo Company B" (1 site, 1 user, 1 item). It is safe to run again: nothing is duplicated, and each run sets every seeded user's password again.
 
 `npm test` empties these tables, so run `npm run seed` again after running the tests locally.
 
-Test logins, all with password `Test@1234`:
+#### SEED_PASSWORD
+
+Every seeded user gets the password in the `SEED_PASSWORD` environment variable. The seed never prints it.
+
+- **Local database** (`DATABASE_URL` host is `localhost` or `127.0.0.1`): `SEED_PASSWORD` is optional. If it is not set, the seed prints a warning and uses the local development password `Test@1234`.
+- **Any other database, or `NODE_ENV=production`**: `SEED_PASSWORD` is required and must be at least 12 characters. Otherwise the seed stops with an error before it changes anything.
+
+Never commit a real `SEED_PASSWORD`. Share the staging password privately with the people who need it.
+
+#### Seeding staging from your laptop
+
+Copy the **External Database URL** from the staging database's page in Render, then run from `api/`:
+
+```bash
+DATABASE_URL="<Render External Database URL>" SEED_PASSWORD="<strong password>" npm run seed
+```
+
+In PowerShell:
+
+```powershell
+$env:DATABASE_URL = "<Render External Database URL>"; $env:SEED_PASSWORD = "<strong password>"; npm run seed
+Remove-Item Env:DATABASE_URL, Env:SEED_PASSWORD
+```
+
+The values you set on the command line override the ones in `api/.env`. The staging database must already have the latest migrations; to apply them from your laptop, run `npx prisma migrate deploy` with the same `DATABASE_URL`.
+
+Seeded logins (password: `SEED_PASSWORD`, or `Test@1234` on a local database without it):
 
 | Email | Role | Sites |
 | ----- | ---- | ----- |
@@ -121,7 +147,7 @@ Every route except `/health` and `/auth/login` needs a login token in the `Autho
 # Log in (returns { token, user: { id, name, role, siteIds } })
 curl -X POST http://localhost:4000/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"admin@kovai.test","password":"Test@1234"}'
+  -d '{"email":"admin@kovai.test","password":"Test@1234"}'   # local development password
 
 TOKEN=<token from the login response>
 
@@ -173,7 +199,7 @@ Example stock response:
 | `npm start` | Run the compiled API from `dist/` |
 | `npm test` | Run Vitest tests (needs Postgres and Redis running). The ledger tests truncate the Company, Site, User, Item and Movement tables in the database `DATABASE_URL` points at |
 | `npm run prisma:migrate` | `prisma migrate dev` |
-| `npm run seed` | Load sample data (local and staging only) |
+| `npm run seed` | Load sample data. Set `SEED_PASSWORD` for any database that is not on your machine |
 
 ## Project layout
 
