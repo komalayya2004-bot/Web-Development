@@ -2,13 +2,60 @@
 // Safe to run more than once: rows are matched by name, email or code, and
 // opening stock is skipped where it already exists.
 //
-// NEVER run against production: every user gets the same known password.
+// Every seeded user gets the password in SEED_PASSWORD. It is required (at
+// least 12 characters) when NODE_ENV is production or DATABASE_URL points
+// anywhere but this machine. Only for a local database does it fall back to
+// the shared local password, with a warning. The password is never printed.
+import 'dotenv/config';
 import { MovementType, StockGrade, UserRole } from '@prisma/client';
 import { prisma } from '../src/lib/prisma.js';
 import { hashPassword } from '../src/modules/auth/auth.service.js';
 import { createMovement } from '../src/modules/ledger/ledger.service.js';
 
-const TEST_PASSWORD = 'Test@1234';
+// Local development only: used when SEED_PASSWORD is unset and the database is on this machine.
+const LOCAL_FALLBACK_PASSWORD = 'Test@1234';
+const MIN_REMOTE_PASSWORD_LENGTH = 12;
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+
+/** A setup problem: printed as a plain message, without a stack trace. */
+class SeedConfigError extends Error {}
+
+function isLocalDatabase(databaseUrl: string | undefined): boolean {
+  if (!databaseUrl) return false;
+  try {
+    return LOCAL_HOSTS.has(new URL(databaseUrl).hostname.toLowerCase());
+  } catch {
+    return false; // Unreadable URL: treat as remote, the stricter case.
+  }
+}
+
+function seedPassword(): string {
+  const password = process.env.SEED_PASSWORD ?? '';
+  const isProduction = process.env.NODE_ENV === 'production';
+  const isLocal = isLocalDatabase(process.env.DATABASE_URL);
+
+  if (isProduction || !isLocal) {
+    const where = isProduction ? 'NODE_ENV is production' : 'DATABASE_URL does not point to localhost or 127.0.0.1';
+    if (!password) {
+      throw new SeedConfigError(`Refusing to seed: ${where}, so SEED_PASSWORD must be set.`);
+    }
+    if (password.length < MIN_REMOTE_PASSWORD_LENGTH) {
+      throw new SeedConfigError(
+        `Refusing to seed: ${where}, so SEED_PASSWORD must be at least ${MIN_REMOTE_PASSWORD_LENGTH} characters.`,
+      );
+    }
+    return password;
+  }
+
+  if (!password) {
+    console.warn(
+      'WARNING: SEED_PASSWORD is not set, so the seeded users get the shared local development password. ' +
+        'Use this only on your own machine.',
+    );
+    return LOCAL_FALLBACK_PASSWORD;
+  }
+  return password;
+}
 
 const KOVAI_SITES = [
   'Gandhipuram Showroom',
@@ -120,11 +167,7 @@ async function postOpening(
 }
 
 async function main() {
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('Refusing to seed: NODE_ENV is production. Seed data is for local and staging only.');
-  }
-
-  const passwordHash = await hashPassword(TEST_PASSWORD);
+  const passwordHash = await hashPassword(seedPassword());
 
   // Kovai Build Mart
   const kovai = await upsertCompany('Kovai Build Mart');
@@ -167,12 +210,12 @@ async function main() {
     `Seeded Kovai Build Mart (${KOVAI_SITES.length} sites, ${KOVAI_USERS.length} users, ${KOVAI_ITEMS.length} items) ` +
       `and Demo Company B. Opening movements posted this run: ${posted}.`,
   );
-  console.log(`All test users log in with password ${TEST_PASSWORD}.`);
+  console.log('All seeded users log in with the seed password (not printed).');
 }
 
 main()
   .catch((err) => {
-    console.error(err);
+    console.error(err instanceof SeedConfigError ? err.message : err);
     process.exitCode = 1;
   })
   .finally(() => prisma.$disconnect());
