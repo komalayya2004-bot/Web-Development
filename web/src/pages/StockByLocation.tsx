@@ -1,13 +1,19 @@
 import { useEffect, useState } from 'react';
 import type { Product, StockResponse } from '../types/api';
-import { searchProducts, getStock } from '../services/mockApi';
+import { searchProducts, getStock } from '../services/inventoryApi';
+import { ApiError } from '../services/apiClient';
 import './StockByLocation.css';
 
 interface StockByLocationProps {
   token: string;
+  onSessionExpired: () => void;
 }
 
-function StockByLocation({ token }: StockByLocationProps) {
+function StockByLocation({
+  token,
+  onSessionExpired,
+}: StockByLocationProps) {
+  const [search, setSearch] = useState('');
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProduct, setSelectedProduct] = useState('');
   const [stock, setStock] = useState<StockResponse | null>(null);
@@ -18,16 +24,18 @@ function StockByLocation({ token }: StockByLocationProps) {
   const [productError, setProductError] = useState('');
   const [stockError, setStockError] = useState('');
 
-  // Load available products
+  // Search available products
   useEffect(() => {
     let cancelled = false;
 
     async function loadProducts() {
       setLoadingProducts(true);
       setProductError('');
+      setStock(null);
+      setStockError('');
 
       try {
-        const result = await searchProducts('', token);
+        const result = await searchProducts(search, token);
 
         if (!cancelled) {
           setProducts(result);
@@ -35,6 +43,11 @@ function StockByLocation({ token }: StockByLocationProps) {
         }
       } catch (err) {
         if (!cancelled) {
+          if (err instanceof ApiError && err.status === 401) {
+            onSessionExpired();
+            return;
+          }
+
           setProducts([]);
           setSelectedProduct('');
           setProductError(
@@ -50,16 +63,19 @@ function StockByLocation({ token }: StockByLocationProps) {
       }
     }
 
-    void loadProducts();
+    const timer = setTimeout(() => {
+      void loadProducts();
+    }, 300);
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [token]);
+  }, [search, token, onSessionExpired]);
 
-  // Load stock when selected product changes
+  // Load stock for the selected product
   useEffect(() => {
-    if (!selectedProduct) return;
+    if (!selectedProduct || loadingProducts) return;
 
     let cancelled = false;
 
@@ -79,6 +95,11 @@ function StockByLocation({ token }: StockByLocationProps) {
         }
       } catch (err) {
         if (!cancelled) {
+          if (err instanceof ApiError && err.status === 401) {
+            onSessionExpired();
+            return;
+          }
+
           setStockError(
             err instanceof Error
               ? err.message
@@ -97,7 +118,12 @@ function StockByLocation({ token }: StockByLocationProps) {
     return () => {
       cancelled = true;
     };
-  }, [selectedProduct, token]);
+  }, [
+    selectedProduct,
+    token,
+    loadingProducts,
+    onSessionExpired,
+  ]);
 
   const product = products.find(
     (item) => item.id === selectedProduct
@@ -125,6 +151,35 @@ function StockByLocation({ token }: StockByLocationProps) {
       <h2>Stock by Location</h2>
       <p>View inventory across stock locations.</p>
 
+      <div className="product-selector">
+        <label htmlFor="stock-search">
+          Search Products
+        </label>
+
+        <input
+          id="stock-search"
+          type="text"
+          placeholder="Search by name or code..."
+          value={search}
+          maxLength={100}
+          onChange={(e) => {
+            setLoadingProducts(true);
+            setStock(null);
+            setStockError('');
+            setLoadingStock(false);
+            setSearch(e.target.value);
+          }}
+          style={{
+            padding: '10px',
+            border: '1px solid #cbd5e1',
+            borderRadius: '6px',
+            marginBottom: '15px',
+            width: '100%',
+            boxSizing: 'border-box',
+          }}
+        />
+      </div>
+
       {loadingProducts && (
         <p role="status">Loading products...</p>
       )}
@@ -144,7 +199,11 @@ function StockByLocation({ token }: StockByLocationProps) {
           <select
             id="stock-product"
             value={selectedProduct}
-            onChange={(e) => setSelectedProduct(e.target.value)}
+            onChange={(e) => {
+              setStock(null);
+              setStockError('');
+              setSelectedProduct(e.target.value);
+            }}
             disabled={products.length === 0}
           >
             {products.length === 0 && (
@@ -153,10 +212,17 @@ function StockByLocation({ token }: StockByLocationProps) {
 
             {products.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.name}
+                {item.code} - {item.name}
               </option>
             ))}
           </select>
+
+          {products.length === 50 && (
+            <p>
+              Showing up to 50 products.
+              Refine your search to find more items.
+            </p>
+          )}
         </div>
       )}
 
@@ -164,7 +230,7 @@ function StockByLocation({ token }: StockByLocationProps) {
         <p role="status">Loading stock...</p>
       )}
 
-      {stockError && (
+      {stockError && !loadingProducts && (
         <p role="alert" style={{ color: '#dc2626' }}>
           {stockError}
         </p>
@@ -202,10 +268,9 @@ function StockByLocation({ token }: StockByLocationProps) {
               </div>
 
               <div className="stat-card">
-                <h3>In Transit (Demo)</h3>
-                <h2>
-                  {formatQuantity(stock.inTransit)} {product.baseUnit}
-                </h2>
+                <h3>In Transit</h3>
+                <h2>Pending</h2>
+                <p>Transfer integration pending</p>
               </div>
 
             </div>

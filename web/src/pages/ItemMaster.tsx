@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
 import type { Product } from '../types/api';
-import { searchProducts } from '../services/mockApi';
+import { searchProducts } from '../services/inventoryApi';
+import { ApiError } from '../services/apiClient';
 import './ItemMaster.css';
 
 interface ItemMasterProps {
   token: string;
+  onSessionExpired: () => void;
 }
 
-function ItemMaster({ token }: ItemMasterProps) {
+function ItemMaster({
+  token,
+  onSessionExpired,
+}: ItemMasterProps) {
   const [search, setSearch] = useState('');
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -28,6 +33,11 @@ function ItemMaster({ token }: ItemMasterProps) {
         }
       } catch (err) {
         if (!cancelled) {
+          if (err instanceof ApiError && err.status === 401) {
+            onSessionExpired();
+            return;
+          }
+
           setProducts([]);
           setError(
             err instanceof Error
@@ -42,12 +52,15 @@ function ItemMaster({ token }: ItemMasterProps) {
       }
     }
 
-    void loadProducts();
+    const timer = setTimeout(() => {
+      void loadProducts();
+    }, 300);
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [search, token]);
+  }, [search, token, onSessionExpired]);
 
   return (
     <div className="item-master">
@@ -63,6 +76,7 @@ function ItemMaster({ token }: ItemMasterProps) {
         type="text"
         placeholder="Search by name or code..."
         value={search}
+        maxLength={100}
         onChange={(e) => setSearch(e.target.value)}
       />
 
@@ -101,6 +115,13 @@ function ItemMaster({ token }: ItemMasterProps) {
           )}
 
           <p>Showing {products.length} products</p>
+
+          {products.length === 50 && (
+            <p>
+              Results are limited to 50 products.
+              Refine your search to find more specific items.
+            </p>
+          )}
         </div>
       )}
     </div>
