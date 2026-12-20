@@ -21,10 +21,19 @@ model Company {
   movements Movement[]
 }
 
+enum SiteType {
+  YARD
+  SHOWROOM
+  // One per company, named "In transit": holds stock between dispatch and
+  // receipt. Users are never assigned to it (a trigger on UserSite enforces this).
+  TRANSIT
+}
+
 model Site {
   id        String   @id @default(uuid()) @db.Uuid
   companyId String   @db.Uuid
   name      String
+  type      SiteType
   createdAt DateTime @default(now())
 
   company   Company    @relation(fields: [companyId], references: [id])
@@ -36,6 +45,7 @@ model Site {
 
 enum UserRole {
   ADMIN
+  GENERAL_MANAGER
   YARD_SUPERVISOR
   PURCHASE
   SHOWROOM_MANAGER
@@ -84,6 +94,8 @@ model Item {
   // KG, NOS, BAG, BOX, SQFT, LTR, MTR, ...
   baseUnit  String
   active    Boolean  @default(true)
+  // Transfers of these items (steel, cement) must start from a YARD site.
+  yardOnlyTransfer Boolean @default(false)
   createdAt DateTime @default(now())
 
   company   Company    @relation(fields: [companyId], references: [id])
@@ -103,6 +115,8 @@ enum MovementType {
   CUT
   OFFCUT
   REVERSAL
+  // Stock lost between dispatch and receipt, booked off the TRANSIT site.
+  TRANSIT_LOSS
 }
 
 enum StockGrade {
@@ -132,6 +146,9 @@ model Movement {
   // PO number, delivery slip, etc.
   reference          String?
   reversesMovementId String?      @db.Uuid
+  // The transfer this movement belongs to. No foreign key yet: the Transfer
+  // model is added by the transfers module.
+  transferId         String?      @db.Uuid
   actorId            String       @db.Uuid
   createdAt          DateTime     @default(now())
 
@@ -143,4 +160,5 @@ model Movement {
   reversedBy Movement[] @relation("MovementReversal")
 
   @@index([companyId, itemId, siteId, grade])
+  @@index([transferId])
 }

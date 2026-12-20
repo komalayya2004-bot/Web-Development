@@ -1,8 +1,9 @@
 import type { Server } from 'node:http';
-import { UserRole } from '@prisma/client';
+import { SiteType, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { prisma } from '../src/lib/prisma.js';
+import { getTransitSite } from '../src/modules/ledger/transit-site.js';
 
 export const TEST_PASSWORD = 'Test@1234';
 
@@ -14,6 +15,7 @@ export interface Tenant {
   userId: string;
   email: string;
   siteId: string;
+  transitSiteId: string;
   itemId: string;
   token: string;
   headers: Record<string, string>;
@@ -24,12 +26,13 @@ export async function resetDatabase() {
   await prisma.$executeRawUnsafe('TRUNCATE "Movement", "UserSite", "Item", "Site", "User", "Company" CASCADE');
 }
 
-/** Creates a company with one site, one item and one active user, and logs that user in. */
+/** Creates a company with one yard, its "In transit" site, one item and one active user, and logs that user in. */
 export async function createTenant(server: Server, name: string, role: UserRole = UserRole.ADMIN): Promise<Tenant> {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const email = `admin@${slug}.test`;
   const company = await prisma.company.create({ data: { name } });
-  const site = await prisma.site.create({ data: { companyId: company.id, name: `${name} yard` } });
+  const site = await prisma.site.create({ data: { companyId: company.id, name: `${name} yard`, type: SiteType.YARD } });
+  const transit = await prisma.$transaction((tx) => getTransitSite(tx, company.id));
   const user = await prisma.user.create({
     data: {
       companyId: company.id,
@@ -52,6 +55,7 @@ export async function createTenant(server: Server, name: string, role: UserRole 
     userId: user.id,
     email,
     siteId: site.id,
+    transitSiteId: transit.id,
     itemId: item.id,
     token: res.body.token,
     headers: { Authorization: `Bearer ${res.body.token}` },

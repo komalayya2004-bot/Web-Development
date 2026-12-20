@@ -76,7 +76,7 @@ cd api
 npm run seed
 ```
 
-This creates the company "Kovai Build Mart" (3 showrooms and 2 yards, 10 items, opening stock) and "Demo Company B" (1 site, 1 user, 1 item). It is safe to run again: nothing is duplicated, and each run sets every seeded user's password again.
+This creates the company "Kovai Build Mart" (3 showrooms, 2 yards and the "In transit" site, 10 items, opening stock) and "Demo Company B" (1 site, 1 user, 1 item). It is safe to run again: nothing is duplicated, and each run sets every seeded user's password again.
 
 `npm test` empties these tables, so run `npm run seed` again after running the tests locally.
 
@@ -113,6 +113,7 @@ Seeded logins (password: `SEED_PASSWORD`, or `Test@1234` on a local database wit
 | admin@kovai.test | ADMIN | All 5 |
 | yard@kovai.test | YARD_SUPERVISOR | Ukkadam Yard, Kalapatti Yard |
 | purchase@kovai.test | PURCHASE | Ukkadam Yard |
+| gm@kovai.test | GENERAL_MANAGER | All 5 |
 | manager@kovai.test | SHOWROOM_MANAGER | Gandhipuram Showroom, Saibaba Colony Showroom |
 | staff@kovai.test | SHOWROOM_STAFF | Gandhipuram Showroom |
 | viewer@kovai.test | VIEWER | Singanallur Showroom |
@@ -182,13 +183,63 @@ Example stock response:
 { "productId": "...", "sites": [ { "siteId": "...", "siteName": "Main yard", "good": 75, "seconds": 0, "scrap": 0 } ], "inTransit": 0 }
 ```
 
+`sites` lists yards and showrooms. `inTransit` is the GOOD stock dispatched but not yet received; the "In transit" site itself is never listed.
+
 | Response | When |
 | -------- | ---- |
 | 401 `{"error":"Invalid email or password"}` | Login with a wrong email or password, or for an inactive user |
 | 401 `{"error":"Unauthenticated"}` | Token missing, invalid or expired, or the user is inactive |
 | 404 `{"error":"Not found"}` | The item, site or movement belongs to another company or does not exist |
 | 409 `{"error":"Insufficient stock","available":n}` | The movement would take stock in that site and grade below zero |
+| 400 `{"error":"Transfer movements must be created through the transfers workflow"}` | `POST /movements` with `TRANSFER_OUT`, `TRANSFER_IN`, `TRANSIT_LOSS`, or the "In transit" site |
 | 405 | `PUT`, `PATCH` or `DELETE` on a movement |
+
+## For Transfers: how to use postMovements
+
+The transfers module posts its stock changes through `postMovements` in `api/src/modules/ledger/ledger.service.ts`:
+
+```ts
+postMovements(
+  tx: Prisma.TransactionClient,
+  ctx: RequestContext,
+  inputs: CreateMovementInput[],
+  options?: { allowWorkflowTypes?: boolean },
+): Promise<MovementDto[]>
+```
+
+- **It runs inside your transaction** and does not open its own. Call it inside `prisma.$transaction`, together with your own writes (the Transfer row and its status), so everything commits or rolls back as one unit.
+- **Stock can never go below zero, at any site, the TRANSIT site included.** It locks every affected (company, item, site, grade) bucket in sorted order, re-sums each one, and throws 409 `Insufficient stock` (`{ available }`) if any would go negative. Your whole transaction then rolls back.
+- **Everything must belong to `ctx.companyId`**, or it throws 404. The actor is always `ctx.userId`.
+- **`TRANSFER_OUT`, `TRANSFER_IN`, `TRANSIT_LOSS` and the TRANSIT site need `{ allowWorkflowTypes: true }`**, or it throws 400. Pass it only from service code, never from anything a request controls. `POST /api/v1/movements` always rejects them.
+- **Set `transferId`** on every movement of a transfer. There is no foreign key yet; the Transfer model adds it.
+- **`getTransitSite(tx, companyId)`** in `api/src/modules/ledger/transit-site.ts` returns the company's "In transit" site.
+- **`Item.yardOnlyTransfer`**: transfers of these items (steel, cement) must start from a `YARD` site. The ledger does not check this; the transfers workflow must.
+
+Example: dispatch 10 bags from a yard.
+
+```ts
+import { MovementType } from '@prisma/client';
+import { prisma } from '../../lib/prisma.js';
+import { postMovements } from '../ledger/ledger.service.js';
+import { getTransitSite } from '../ledger/transit-site.js';
+
+const movements = await prisma.$transaction(async (tx) => {
+  const transit = await getTransitSite(tx, ctx.companyId);
+  const transfer = await tx.transfer.create({ data: { /* ... */ } }); // your model
+
+  return postMovements(
+    tx,
+    ctx,
+    [
+      { itemId, siteId: fromYardId, type: MovementType.TRANSFER_OUT, quantityBase: -10, transferId: transfer.id },
+      { itemId, siteId: transit.id, type: MovementType.TRANSFER_OUT, quantityBase: 10, transferId: transfer.id },
+    ],
+    { allowWorkflowTypes: true },
+  );
+}, { maxWait: 20_000, timeout: 20_000 });
+```
+
+Receiving 8 of the 10 moves `-8` off the TRANSIT site and `+8` onto the destination (`TRANSFER_IN`). A shortfall of 2 is booked as `TRANSIT_LOSS` with `-2` on the TRANSIT site. `GET /api/v1/stock` then shows the destination +8 and `inTransit` 0.
 
 ## API scripts
 

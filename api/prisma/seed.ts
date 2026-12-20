@@ -7,10 +7,11 @@
 // anywhere but this machine. Only for a local database does it fall back to
 // the shared local password, with a warning. The password is never printed.
 import 'dotenv/config';
-import { MovementType, StockGrade, UserRole } from '@prisma/client';
+import { MovementType, SiteType, StockGrade, UserRole } from '@prisma/client';
 import { prisma } from '../src/lib/prisma.js';
 import { hashPassword } from '../src/modules/auth/auth.service.js';
 import { createMovement } from '../src/modules/ledger/ledger.service.js';
+import { getTransitSite } from '../src/modules/ledger/transit-site.js';
 
 // Local development only: used when SEED_PASSWORD is unset and the database is on this machine.
 const LOCAL_FALLBACK_PASSWORD = 'Test@1234';
@@ -68,6 +69,7 @@ type KovaiSite = (typeof KOVAI_SITES)[number];
 
 const KOVAI_USERS: { email: string; name: string; role: UserRole; sites: readonly KovaiSite[] }[] = [
   { email: 'admin@kovai.test', name: 'Kovai Admin', role: UserRole.ADMIN, sites: KOVAI_SITES },
+  { email: 'gm@kovai.test', name: 'Kovai General Manager', role: UserRole.GENERAL_MANAGER, sites: KOVAI_SITES },
   { email: 'yard@kovai.test', name: 'Kovai Yard Supervisor', role: UserRole.YARD_SUPERVISOR, sites: ['Ukkadam Yard', 'Kalapatti Yard'] },
   { email: 'purchase@kovai.test', name: 'Kovai Purchase', role: UserRole.PURCHASE, sites: ['Ukkadam Yard'] },
   { email: 'manager@kovai.test', name: 'Kovai Showroom Manager', role: UserRole.SHOWROOM_MANAGER, sites: ['Gandhipuram Showroom', 'Saibaba Colony Showroom'] },
@@ -75,12 +77,13 @@ const KOVAI_USERS: { email: string; name: string; role: UserRole; sites: readonl
   { email: 'viewer@kovai.test', name: 'Kovai Viewer', role: UserRole.VIEWER, sites: ['Singanallur Showroom'] },
 ];
 
-const KOVAI_ITEMS = [
-  { code: 'TMT-12-FE500D', name: 'TMT 12mm Fe500D', category: 'Steel', baseUnit: 'KG' },
-  { code: 'TMT-16-FE500D', name: 'TMT 16mm Fe500D', category: 'Steel', baseUnit: 'KG' },
+// yardOnlyTransfer: transfers of steel (TMT) and cement must start from a YARD site.
+const KOVAI_ITEMS: { code: string; name: string; category: string; baseUnit: string; yardOnlyTransfer?: boolean }[] = [
+  { code: 'TMT-12-FE500D', name: 'TMT 12mm Fe500D', category: 'Steel', baseUnit: 'KG', yardOnlyTransfer: true },
+  { code: 'TMT-16-FE500D', name: 'TMT 16mm Fe500D', category: 'Steel', baseUnit: 'KG', yardOnlyTransfer: true },
   { code: 'BIND-WIRE-20G', name: 'Binding Wire 20 Gauge', category: 'Steel', baseUnit: 'KG' },
-  { code: 'CEM-PPC-50', name: 'Cement PPC 50kg', category: 'Cement', baseUnit: 'BAG' },
-  { code: 'CEM-OPC53-50', name: 'Cement OPC 53 Grade 50kg', category: 'Cement', baseUnit: 'BAG' },
+  { code: 'CEM-PPC-50', name: 'Cement PPC 50kg', category: 'Cement', baseUnit: 'BAG', yardOnlyTransfer: true },
+  { code: 'CEM-OPC53-50', name: 'Cement OPC 53 Grade 50kg', category: 'Cement', baseUnit: 'BAG', yardOnlyTransfer: true },
   { code: 'PVC-1IN-6M', name: 'PVC Pipe 1in 6m', category: 'Plumbing', baseUnit: 'NOS' },
   { code: 'TILE-VIT-600-IVORY', name: 'Vitrified Tile 600x600 Ivory', category: 'Tiles', baseUnit: 'BOX' },
   { code: 'GRANITE-BLACK', name: 'Black Granite Slab', category: 'Stone', baseUnit: 'SQFT' },
@@ -107,11 +110,15 @@ async function upsertCompany(name: string) {
   return (await prisma.company.findFirst({ where: { name } })) ?? prisma.company.create({ data: { name } });
 }
 
-async function upsertSite(companyId: string, name: string) {
-  return (
-    (await prisma.site.findFirst({ where: { companyId, name } })) ??
-    prisma.site.create({ data: { companyId, name } })
-  );
+async function upsertSite(companyId: string, name: string, type: SiteType) {
+  const existing = await prisma.site.findFirst({ where: { companyId, name } });
+  if (!existing) return prisma.site.create({ data: { companyId, name, type } });
+  return existing.type === type ? existing : prisma.site.update({ where: { id: existing.id }, data: { type } });
+}
+
+/** Creates the company's single "In transit" site if it is missing. */
+function ensureTransitSite(companyId: string) {
+  return prisma.$transaction((tx) => getTransitSite(tx, companyId));
 }
 
 async function upsertUser(
@@ -132,9 +139,15 @@ async function upsertUser(
 
 async function upsertItem(
   companyId: string,
-  item: { code: string; name: string; category?: string; baseUnit: string },
+  item: { code: string; name: string; category?: string; baseUnit: string; yardOnlyTransfer?: boolean },
 ) {
-  const data = { name: item.name, category: item.category, baseUnit: item.baseUnit, active: true };
+  const data = {
+    name: item.name,
+    category: item.category,
+    baseUnit: item.baseUnit,
+    yardOnlyTransfer: item.yardOnlyTransfer ?? false,
+    active: true,
+  };
   return prisma.item.upsert({
     where: { companyId_code: { companyId, code: item.code } },
     create: { companyId, code: item.code, ...data },
@@ -173,8 +186,10 @@ async function main() {
   const kovai = await upsertCompany('Kovai Build Mart');
   const sites = new Map<KovaiSite, string>();
   for (const name of KOVAI_SITES) {
-    sites.set(name, (await upsertSite(kovai.id, name)).id);
+    const type = name.includes('Yard') ? SiteType.YARD : SiteType.SHOWROOM;
+    sites.set(name, (await upsertSite(kovai.id, name, type)).id);
   }
+  await ensureTransitSite(kovai.id); // Users are never linked to it.
   const siteId = (name: KovaiSite) => sites.get(name)!;
 
   const users = new Map<string, string>();
@@ -196,18 +211,19 @@ async function main() {
 
   // Demo Company B: proves companies are kept apart.
   const companyB = await upsertCompany('Demo Company B');
-  const bSite = await upsertSite(companyB.id, 'Demo Warehouse');
+  const bSite = await upsertSite(companyB.id, 'Demo Warehouse', SiteType.SHOWROOM);
+  await ensureTransitSite(companyB.id);
   const bUser = await upsertUser(
     companyB.id,
     passwordHash,
     { email: 'admin@companyb.test', name: 'Company B Admin', role: UserRole.ADMIN },
     [bSite.id],
   );
-  const bItem = await upsertItem(companyB.id, { code: 'DEMO-CEM-50', name: 'Demo Cement 50kg', category: 'Cement', baseUnit: 'BAG' });
+  const bItem = await upsertItem(companyB.id, { code: 'DEMO-CEM-50', name: 'Demo Cement 50kg', category: 'Cement', baseUnit: 'BAG', yardOnlyTransfer: true });
   if (await postOpening({ companyId: companyB.id, userId: bUser.id, role: UserRole.ADMIN }, bItem.id, bSite.id, 25)) posted++;
 
   console.log(
-    `Seeded Kovai Build Mart (${KOVAI_SITES.length} sites, ${KOVAI_USERS.length} users, ${KOVAI_ITEMS.length} items) ` +
+    `Seeded Kovai Build Mart (${KOVAI_SITES.length} sites plus "In transit", ${KOVAI_USERS.length} users, ${KOVAI_ITEMS.length} items) ` +
       `and Demo Company B. Opening movements posted this run: ${posted}.`,
   );
   console.log('All seeded users log in with the seed password (not printed).');
