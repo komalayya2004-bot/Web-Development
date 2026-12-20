@@ -13,7 +13,8 @@ const decimal3 = z
 
 const optionalText = z.string().trim().min(1).max(500).optional();
 
-export const createMovementSchema = z
+/** One movement as the ledger service accepts it (see postMovements). */
+export const movementInputSchema = z
   .object({
     itemId: z.string().uuid(),
     siteId: z.string().uuid(),
@@ -28,10 +29,15 @@ export const createMovementSchema = z
     reason: optionalText,
     reference: optionalText,
     reversesMovementId: z.string().uuid().optional(),
+    // Set only by the transfers workflow.
+    transferId: z.string().uuid().optional(),
   })
   .strict(); // Unknown keys (for example actorId) are rejected, never stored.
 
-export type CreateMovementInput = z.infer<typeof createMovementSchema>;
+export type CreateMovementInput = z.infer<typeof movementInputSchema>;
+
+/** Body of POST /api/v1/movements. A transferId cannot be sent over HTTP. */
+export const createMovementSchema = movementInputSchema.omit({ transferId: true }).strict();
 
 export const listMovementsQuerySchema = z.object({
   itemId: z.string().uuid().optional(),
