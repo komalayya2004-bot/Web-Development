@@ -20,6 +20,7 @@ model Company {
   items     Item[]
   itemUnits ItemUnit[]
   movements Movement[]
+  offcuts   Offcut[]
 }
 
 enum SiteType {
@@ -40,6 +41,7 @@ model Site {
   company   Company    @relation(fields: [companyId], references: [id])
   movements Movement[]
   users     UserSite[]
+  offcuts   Offcut[]
 
   @@index([companyId])
 }
@@ -86,17 +88,17 @@ model UserSite {
 }
 
 model Item {
-  id        String   @id @default(uuid()) @db.Uuid
-  companyId String   @db.Uuid
-  code      String
-  name      String
-  category  String?
-  brand     String?
+  id               String   @id @default(uuid()) @db.Uuid
+  companyId        String   @db.Uuid
+  code             String
+  name             String
+  category         String?
+  brand            String?
   // KG, NOS, BAG, BOX, SQFT, LTR, MTR, ...
-  baseUnit  String
-  active    Boolean  @default(true)
+  baseUnit         String
+  active           Boolean  @default(true)
   // Transfers of these items (steel, cement) must start from a YARD site.
-  yardOnlyTransfer Boolean @default(false)
+  yardOnlyTransfer Boolean  @default(false)
   // Steel (BRD R28): both pieces and weight are kept. Base unit must be KG.
   isSteel          Boolean  @default(false)
   // Standard bar or pipe length in metres. Null = rule 2 default by category
@@ -104,11 +106,12 @@ model Item {
   standardLengthM  Decimal? @db.Decimal(10, 3)
   // Standard steel weight per metre for this brand and diameter.
   kgPerMetre       Decimal? @db.Decimal(10, 4)
-  createdAt DateTime @default(now())
+  createdAt        DateTime @default(now())
 
   company   Company    @relation(fields: [companyId], references: [id])
   movements Movement[]
   units     ItemUnit[]
+  offcuts   Offcut[]
 
   @@unique([companyId, code])
 }
@@ -147,6 +150,17 @@ enum MovementType {
   TRANSIT_LOSS
 }
 
+// Rule 9: why stock was adjusted. OTHER needs a note (Movement.reason).
+enum AdjustmentReason {
+  BREAKAGE
+  WASTAGE_IN_CUTTING
+  MISCOUNT
+  FOUND
+  SAMPLE
+  THEFT_SUSPECTED
+  OTHER
+}
+
 enum StockGrade {
   GOOD
   SECONDS
@@ -157,28 +171,32 @@ enum StockGrade {
 // trigger (see the "ledger" migration) rejects UPDATE and DELETE. Corrections
 // are new REVERSAL rows that point at the movement they reverse.
 model Movement {
-  id                 String       @id @default(uuid()) @db.Uuid
-  companyId          String       @db.Uuid
-  itemId             String       @db.Uuid
-  siteId             String       @db.Uuid
+  id                 String            @id @default(uuid()) @db.Uuid
+  companyId          String            @db.Uuid
+  itemId             String            @db.Uuid
+  siteId             String            @db.Uuid
   type               MovementType
-  grade              StockGrade   @default(GOOD)
+  grade              StockGrade        @default(GOOD)
   // Signed: positive adds stock, negative removes stock.
-  quantityBase       Decimal      @db.Decimal(18, 3)
+  quantityBase       Decimal           @db.Decimal(18, 3)
   // Steel only, signed like quantityBase.
   pieces             Int?
-  weightKg           Decimal?     @db.Decimal(18, 3)
-  enteredQuantity    Decimal?     @db.Decimal(18, 3)
+  weightKg           Decimal?          @db.Decimal(18, 3)
+  enteredQuantity    Decimal?          @db.Decimal(18, 3)
   enteredUnit        String?
+  // Free-text note. Required when reasonCode is OTHER.
   reason             String?
+  reasonCode         AdjustmentReason?
+  // Cost per base unit (rule 4), set on RECEIPT and OPENING when known.
+  unitCost           Decimal?          @db.Decimal(18, 4)
   // PO number, delivery slip, etc.
   reference          String?
-  reversesMovementId String?      @db.Uuid
+  reversesMovementId String?           @db.Uuid
   // The transfer this movement belongs to. No foreign key yet: the Transfer
   // model is added by the transfers module.
-  transferId         String?      @db.Uuid
-  actorId            String       @db.Uuid
-  createdAt          DateTime     @default(now())
+  transferId         String?           @db.Uuid
+  actorId            String            @db.Uuid
+  createdAt          DateTime          @default(now())
 
   company    Company    @relation(fields: [companyId], references: [id])
   item       Item       @relation(fields: [itemId], references: [id])
@@ -186,7 +204,39 @@ model Movement {
   actor      User       @relation(fields: [actorId], references: [id])
   reverses   Movement?  @relation("MovementReversal", fields: [reversesMovementId], references: [id], onDelete: Restrict)
   reversedBy Movement[] @relation("MovementReversal")
+  offcuts    Offcut[]
 
   @@index([companyId, itemId, siteId, grade])
   @@index([transferId])
+}
+
+enum OffcutStatus {
+  AVAILABLE
+  USED
+  SCRAPPED
+}
+
+// A cut-off length of a steel bar or pipe (BRD R32). An AVAILABLE offcut is
+// GOOD stock: its weight stays in the site's GOOD balance with 0 pieces, since
+// it is no longer a full bar. Below the minimum usable length (rule 3) it is
+// SCRAPPED and its weight is regraded to SCRAP.
+model Offcut {
+  id                  String       @id @default(uuid()) @db.Uuid
+  companyId           String       @db.Uuid
+  itemId              String       @db.Uuid
+  siteId              String       @db.Uuid
+  lengthM             Decimal      @db.Decimal(10, 3)
+  // Exact weight booked for this offcut, so a later cut conserves weight to 3 decimals.
+  weightKg            Decimal      @db.Decimal(18, 3)
+  status              OffcutStatus
+  // The cut that produced it.
+  createdByMovementId String       @db.Uuid
+  createdAt           DateTime     @default(now())
+
+  company           Company  @relation(fields: [companyId], references: [id])
+  item              Item     @relation(fields: [itemId], references: [id])
+  site              Site     @relation(fields: [siteId], references: [id])
+  createdByMovement Movement @relation(fields: [createdByMovementId], references: [id])
+
+  @@index([companyId, itemId, siteId, status, lengthM])
 }

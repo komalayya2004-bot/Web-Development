@@ -6,6 +6,9 @@ import { authRouter } from './modules/auth/auth.routes.js';
 import { productsRouter } from './modules/items/products.routes.js';
 import { ledgerRouter } from './modules/ledger/ledger.routes.js';
 import { unitsRouter } from './modules/units/units.routes.js';
+import { cuttingRouter } from './modules/cutting/cutting.routes.js';
+import { regradesRouter } from './modules/grades/regrades.routes.js';
+import { reportsRouter } from './modules/reports/reports.routes.js';
 import { healthRouter } from './routes/health.js';
 
 export function createApp() {
@@ -19,6 +22,9 @@ export function createApp() {
   v1.use(authRouter);
   v1.use(productsRouter);
   v1.use(unitsRouter);
+  v1.use(cuttingRouter);
+  v1.use(regradesRouter);
+  v1.use(reportsRouter);
   v1.use(ledgerRouter);
   app.use('/api/v1', v1);
 

@@ -1,12 +1,11 @@
 import type { Server } from 'node:http';
 import { Prisma, UserRole } from '@prisma/client';
-import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/prisma.js';
 import { redis } from '../src/lib/redis.js';
-import { createTenant, resetDatabase, TEST_PASSWORD, type Tenant } from './helpers.js';
+import { createTenant, loginAs as loginAsUser, resetDatabase, type Tenant } from './helpers.js';
 
 // TMT 12 mm placeholder weights: 0.888 kg/m x 12 m = 10.656 kg per bar.
 const KG_PER_METRE = 0.888;
@@ -28,16 +27,6 @@ async function createItem(t: Tenant, data: Omit<Prisma.ItemUncheckedCreateInput,
     });
   }
   return item.id;
-}
-
-/** Another user in tenant t's company, logged in with the given role. */
-async function loginAs(t: Tenant, role: UserRole) {
-  const email = `${role.toLowerCase()}-${t.companyId.slice(0, 8)}@example.test`;
-  await prisma.user.create({
-    data: { companyId: t.companyId, name: role, email, role, passwordHash: bcrypt.hashSync(TEST_PASSWORD, 4) },
-  });
-  const res = await request(server).post('/api/v1/auth/login').send({ email, password: TEST_PASSWORD });
-  return { Authorization: `Bearer ${res.body.token}` };
 }
 
 function move(body: Record<string, unknown>, t: Tenant = a) {
@@ -168,11 +157,11 @@ describe('units and steel', () => {
     const inBags = await stock(steelKgId, 'BAG');
     expect(inBags.status).toBe(200);
     expect(inBags.body).toMatchObject({ productId: steelKgId, unit: 'BAG', inTransit: 0 });
-    expect(inBags.body.sites[0]).toEqual({ siteId: a.siteId, siteName: 'Company A yard', good: 3.5, seconds: 0, scrap: 0 });
+    expect(inBags.body.sites[0]).toEqual({ siteId: a.siteId, siteName: 'Company A yard', good: 3.5, available: 3.5, seconds: 0, scrap: 0 });
 
     const plain = await stock(steelKgId);
     expect(Object.keys(plain.body).sort()).toEqual(['inTransit', 'productId', 'sites']);
-    expect(Object.keys(plain.body.sites[0]).sort()).toEqual(['good', 'scrap', 'seconds', 'siteId', 'siteName']);
+    expect(Object.keys(plain.body.sites[0]).sort()).toEqual(['available', 'good', 'scrap', 'seconds', 'siteId', 'siteName']);
     expect(plain.body.sites[0].good).toBe(175);
 
     expect((await stock(steelKgId, 'LTR')).status).toBe(400);
@@ -202,14 +191,14 @@ describe('units and steel', () => {
     });
 
     it('lets an admin add a unit and refuses other roles with 403', async () => {
-      const manager = await loginAs(a, UserRole.SHOWROOM_MANAGER);
+      const manager = await loginAsUser(server, a, UserRole.SHOWROOM_MANAGER);
       const refused = await request(server)
         .post(`/api/v1/products/${cementId}/units`)
         .set(manager)
         .send({ unit: 'TONNE', factorToBase: 20 });
       expect(refused.status).toBe(403);
 
-      const purchase = await loginAs(a, UserRole.PURCHASE);
+      const purchase = await loginAsUser(server, a, UserRole.PURCHASE);
       const added = await request(server)
         .post(`/api/v1/products/${cementId}/units`)
         .set(purchase)

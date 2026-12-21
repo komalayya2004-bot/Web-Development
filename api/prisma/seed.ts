@@ -7,9 +7,10 @@
 // anywhere but this machine. Only for a local database does it fall back to
 // the shared local password, with a warning. The password is never printed.
 import 'dotenv/config';
-import { MovementType, Prisma, SiteType, StockGrade, UserRole } from '@prisma/client';
+import { MovementType, OffcutStatus, Prisma, SiteType, StockGrade, UserRole } from '@prisma/client';
 import { prisma } from '../src/lib/prisma.js';
 import { hashPassword } from '../src/modules/auth/auth.service.js';
+import { cut } from '../src/modules/cutting/cutting.service.js';
 import { createMovement } from '../src/modules/ledger/ledger.service.js';
 import { getTransitSite } from '../src/modules/ledger/transit-site.js';
 
@@ -128,6 +129,16 @@ const KOVAI_ITEMS: SeedItem[] = [
   { code: 'WIRE-1.5SQMM', name: 'Copper Wire 1.5 sq mm', category: 'Electrical', baseUnit: 'MTR' },
 ];
 
+// Sample cost per base unit (rule 4) for opening stock: Rs per kg, bag, box, ...
+const OPENING_UNIT_COST: Record<string, number> = {
+  'TMT-12-FE500D': 62,
+  'TMT-16-FE500D': 62,
+  'CEM-PPC-50': 380,
+  'PVC-1IN-6M': 210,
+  'TILE-VIT-600-IVORY': 950,
+  'PAINT-EMUL-20L': 240,
+};
+
 const KOVAI_OPENING_STOCK: { code: string; site: KovaiSite; quantity: number; grade?: StockGrade }[] = [
   { code: 'TMT-12-FE500D', site: 'Ukkadam Yard', quantity: 5000 },
   { code: 'TMT-12-FE500D', site: 'Kalapatti Yard', quantity: 2500 },
@@ -207,6 +218,7 @@ async function postOpening(
   siteId: string,
   quantity: number,
   grade: StockGrade = StockGrade.GOOD,
+  unitCost?: number,
 ): Promise<boolean> {
   const exists = await prisma.movement.findFirst({
     where: { companyId: ctx.companyId, itemId, siteId, grade, type: MovementType.OPENING },
@@ -220,6 +232,7 @@ async function postOpening(
     type: MovementType.OPENING,
     grade,
     quantityBase: quantity,
+    unitCost,
     reason: 'Opening stock (sample data)',
   });
   return true;
@@ -252,7 +265,21 @@ async function main() {
   const adminCtx = { companyId: kovai.id, userId: users.get('admin@kovai.test')!, role: UserRole.ADMIN };
   let posted = 0;
   for (const line of KOVAI_OPENING_STOCK) {
-    if (await postOpening(adminCtx, items.get(line.code)!, siteId(line.site), line.quantity, line.grade)) posted++;
+    const cost = OPENING_UNIT_COST[line.code];
+    if (await postOpening(adminCtx, items.get(line.code)!, siteId(line.site), line.quantity, line.grade, cost)) posted++;
+  }
+
+  // One AVAILABLE offcut (BRD R32): cut one TMT 12 mm bar at Ukkadam Yard into
+  // an 8 m piece, leaving a 4 m offcut. Skipped once Kovai has any offcut.
+  if (!(await prisma.offcut.count({ where: { companyId: kovai.id } }))) {
+    const result = await cut(adminCtx, {
+      itemId: items.get('TMT-12-FE500D')!,
+      siteId: siteId('Ukkadam Yard'),
+      fromFullBar: true,
+      cutLengthsM: [8],
+      reference: 'Sample cut (seed)',
+    });
+    if (result.offcut?.status !== OffcutStatus.AVAILABLE) throw new Error('Seed offcut was not AVAILABLE');
   }
 
   // Demo Company B: proves companies are kept apart.

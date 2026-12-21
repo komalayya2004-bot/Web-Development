@@ -192,6 +192,7 @@ Example stock response:
 | 404 `{"error":"Not found"}` | The item, site or movement belongs to another company or does not exist |
 | 409 `{"error":"Insufficient stock","available":n}` | The movement would take stock in that site and grade below zero |
 | 400 `{"error":"Transfer movements must be created through the transfers workflow"}` | `POST /movements` with `TRANSFER_OUT`, `TRANSFER_IN`, `TRANSIT_LOSS`, or the "In transit" site |
+| 400 `{"error":"Regrades must be created through the regrades or cutting workflow"}` | `POST /movements` with type `REGRADE` |
 | 405 | `PUT`, `PATCH` or `DELETE` on a movement |
 
 ## Units and steel
@@ -230,6 +231,45 @@ curl "http://localhost:4000/api/v1/stock?productId=<TMT id>&unit=NOS" -H "Author
 ```
 
 The seeded TMT weights (0.888 kg/m for 12 mm, 1.58 kg/m for 16 mm) are **placeholders** until the client's standard-weight table arrives.
+
+## Cutting, grades and the seconds/scrap statement
+
+**Grades.** Stock is GOOD, SECONDS or SCRAP. Only GOOD stock is available. Each site in `GET /api/v1/stock` has an `available` field, which always equals `good`. Seconds and scrap are shown separately and are never available to issue or to a showroom (BRD R35).
+
+**Cost.** `RECEIPT` and `OPENING` movements can carry `unitCost`, the cost per base unit (rule 4).
+
+**Cutting** (`POST /api/v1/cuts`, YARD_SUPERVISOR or ADMIN, yard sites only, steel items with `kgPerMetre`):
+
+```json
+{ "itemId": "...", "siteId": "<yard>", "fromFullBar": true, "cutLengthsM": [5, 4], "reference": "DS-104" }
+```
+
+- Give `fromFullBar: true` or `fromOffcutId`. If the cut lengths add up to more than the source length, it returns 400.
+- Each cut piece is issued (`ISSUE`, weight = length x kg/m). For a full bar, the first issue also carries `pieces: -1`.
+- The remainder:
+  - **At or above the minimum usable length** (1 m for TMT, 0.5 m for pipes; rule 3): it becomes an `AVAILABLE` offcut. Its weight stays in GOOD stock with 0 pieces, because it is no longer a full bar.
+  - **Below the minimum**: it is regraded to SCRAP (`REGRADE`, reason `WASTAGE_IN_CUTTING`) and the offcut is recorded as `SCRAPPED`.
+- Weight is conserved exactly: source weight = issued weight + remainder weight.
+- The response has `source`, `issuedWeightKg`, `remainder`, `offcut` and `movements`.
+
+`GET /api/v1/offcuts?itemId=&siteId=&minLengthM=2` lists `AVAILABLE` offcuts at least that long, shortest first.
+
+**Regrading** (`POST /api/v1/regrades`):
+
+```json
+{ "itemId": "...", "siteId": "...", "quantity": 4, "enteredUnit": "BOX", "toGrade": "SECONDS", "reasonCode": "BREAKAGE", "note": "Dropped pallet" }
+```
+
+- The allowed moves are GOOD to SECONDS, GOOD to SCRAP, and SECONDS to SCRAP (`fromGrade` defaults to GOOD).
+- `reasonCode` is one of `BREAKAGE`, `WASTAGE_IN_CUTTING`, `MISCOUNT`, `FOUND`, `SAMPLE`, `THEFT_SUSPECTED`, `OTHER`. `OTHER` needs a `note`.
+- An entry above **20 boxes, 100 kg or Rs 10,000 at average cost** needs an ADMIN. Anyone else gets 403 `Regrading above the limit needs an administrator` (rule 7).
+- `POST /api/v1/movements` refuses `REGRADE` (400), so the limit can't be bypassed.
+
+**Statement** (`GET /api/v1/reports/seconds-scrap?date=YYYY-MM-DD`, ADMIN, GENERAL_MANAGER or VIEWER; add `&format=csv` for CSV):
+
+- One row per site, category, item and grade: the SECONDS and SCRAP quantity as at the end of that date (India time; the default is today).
+- Value at cost: seconds = quantity x average receipt cost up to that date x 50%; scrap = 0. `valueAtCost` is null if the item has no costed receipt.
+- Totals per site and overall.
 
 ## For Transfers: how to use postMovements
 

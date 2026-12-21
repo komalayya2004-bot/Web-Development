@@ -9,7 +9,7 @@ import { displayNumber, fromBase, normalizeUnit, resolveQuantities, type Resolve
 
 // 50+ concurrent writers on one stock bucket queue on the advisory lock, so
 // allow more than Prisma's defaults (2s wait for a connection, 5s per tx).
-const TX_OPTIONS = { maxWait: 20_000, timeout: 20_000 };
+export const TX_OPTIONS = { maxWait: 20_000, timeout: 20_000 };
 
 const toNumber = (value: Prisma.Decimal | null | undefined): number =>
   value ? Number(value.toFixed(3)) : 0;
@@ -22,6 +22,7 @@ export function toMovementDto(m: Movement) {
     quantityBase: toNumber(m.quantityBase),
     weightKg: m.weightKg === null ? null : toNumber(m.weightKg),
     enteredQuantity: m.enteredQuantity === null ? null : toNumber(m.enteredQuantity),
+    unitCost: m.unitCost === null ? null : Number(m.unitCost),
   };
 }
 
@@ -50,6 +51,8 @@ export const WORKFLOW_ONLY_TYPES: ReadonlySet<MovementType> = new Set([
 
 export const WORKFLOW_ONLY_MESSAGE = 'Transfer movements must be created through the transfers workflow';
 
+export const REGRADE_ONLY_MESSAGE = 'Regrades must be created through the regrades or cutting workflow';
+
 export interface PostMovementsOptions {
   /**
    * Allows TRANSFER_OUT, TRANSFER_IN, TRANSIT_LOSS and movements on the
@@ -57,6 +60,12 @@ export interface PostMovementsOptions {
    * no HTTP route may set it from a request.
    */
   allowWorkflowTypes?: boolean;
+  /**
+   * Allows REGRADE movements. Only the regrades and cutting services pass
+   * true, so the rule 7 approval limit cannot be bypassed through
+   * POST /api/v1/movements.
+   */
+  allowRegrade?: boolean;
 }
 
 interface Bucket {
@@ -126,6 +135,11 @@ export async function postMovements(
     }
   }
 
+  // Regrades only through their workflows (rule 7 approval, rule 9 reason).
+  if (!options.allowRegrade && movements.some((m) => m.type === MovementType.REGRADE)) {
+    throw new HttpError(400, REGRADE_ONLY_MESSAGE);
+  }
+
   // 3. Convert every entry to what is stored.
   const resolved: ResolvedQuantities[] = movements.map((m) => resolveQuantities(itemById.get(m.itemId)!, m));
 
@@ -188,6 +202,8 @@ export async function postMovements(
           enteredQuantity: q.enteredQuantity,
           enteredUnit: q.enteredUnit,
           reason: m.reason,
+          reasonCode: m.reasonCode,
+          unitCost: m.unitCost === undefined ? undefined : new Prisma.Decimal(m.unitCost.toString()),
           reference: m.reference,
           reversesMovementId: m.reversesMovementId,
           transferId: m.transferId,
@@ -224,6 +240,8 @@ export interface SiteStock {
   siteId: string;
   siteName: string;
   good: number;
+  // Available stock is GOOD only (BRD R35, acceptance 2): seconds and scrap are never available.
+  available: number;
   // Steel only: whole pieces in GOOD stock.
   pieces?: number;
   seconds: number;
@@ -282,6 +300,7 @@ export async function getStock(ctx: RequestContext, productId: string, unit?: st
       siteId: site.id,
       siteName: site.name,
       good: show(sumFor(site.id, StockGrade.GOOD)),
+      available: show(sumFor(site.id, StockGrade.GOOD)),
       ...(item.isSteel ? { pieces: piecesFor(site.id) } : {}),
       seconds: show(sumFor(site.id, StockGrade.SECONDS)),
       scrap: show(sumFor(site.id, StockGrade.SCRAP)),
