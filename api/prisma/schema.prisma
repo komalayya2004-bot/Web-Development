@@ -1,3 +1,4 @@
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -6,9 +7,6 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
-
-// Company, Site, User and Item are kept minimal on purpose. They will be
-// extended by their owning modules (orgs, auth, items).
 
 model Company {
   id        String   @id @default(uuid()) @db.Uuid
@@ -19,13 +17,12 @@ model Company {
   users     User[]
   items     Item[]
   movements Movement[]
+  counts    Count[]
 }
 
 enum SiteType {
   YARD
   SHOWROOM
-  // One per company, named "In transit": holds stock between dispatch and
-  // receipt. Users are never assigned to it (a trigger on UserSite enforces this).
   TRANSIT
 }
 
@@ -39,6 +36,7 @@ model Site {
   company   Company    @relation(fields: [companyId], references: [id])
   movements Movement[]
   users     UserSite[]
+  counts    Count[]
 
   @@index([companyId])
 }
@@ -57,22 +55,21 @@ model User {
   id           String   @id @default(uuid()) @db.Uuid
   companyId    String   @db.Uuid
   name         String
-  // Login is by email only, so email is unique across all companies.
   email        String   @unique
-  // bcrypt hash. Never return it from the API.
   passwordHash String
   role         UserRole @default(VIEWER)
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
 
-  company   Company    @relation(fields: [companyId], references: [id])
-  movements Movement[]
-  sites     UserSite[]
+  company        Company   @relation(fields: [companyId], references: [id])
+  movements      Movement[]
+  sites          UserSite[]
+  countsCreated  Count[]   @relation("CountCreatedBy")
+  countsApproved Count[]   @relation("CountApprovedBy")
 
   @@index([companyId])
 }
 
-// Sites a user works at. A user can belong to several sites.
 model UserSite {
   userId String @db.Uuid
   siteId String @db.Uuid
@@ -85,21 +82,20 @@ model UserSite {
 }
 
 model Item {
-  id        String   @id @default(uuid()) @db.Uuid
-  companyId String   @db.Uuid
-  code      String
-  name      String
-  category  String?
-  brand     String?
-  // KG, NOS, BAG, BOX, SQFT, LTR, MTR, ...
-  baseUnit  String
-  active    Boolean  @default(true)
-  // Transfers of these items (steel, cement) must start from a YARD site.
-  yardOnlyTransfer Boolean @default(false)
-  createdAt DateTime @default(now())
+  id                String   @id @default(uuid()) @db.Uuid
+  companyId         String   @db.Uuid
+  code              String
+  name              String
+  category          String?
+  brand             String?
+  baseUnit          String
+  active            Boolean  @default(true)
+  yardOnlyTransfer  Boolean  @default(false)
+  createdAt         DateTime @default(now())
 
   company   Company    @relation(fields: [companyId], references: [id])
   movements Movement[]
+  counts    Count[]
 
   @@unique([companyId, code])
 }
@@ -115,7 +111,6 @@ enum MovementType {
   CUT
   OFFCUT
   REVERSAL
-  // Stock lost between dispatch and receipt, booked off the TRANSIT site.
   TRANSIT_LOSS
 }
 
@@ -125,9 +120,6 @@ enum StockGrade {
   SCRAP
 }
 
-// Append-only stock ledger. Rows are never updated or deleted: a database
-// trigger (see the "ledger" migration) rejects UPDATE and DELETE. Corrections
-// are new REVERSAL rows that point at the movement they reverse.
 model Movement {
   id                 String       @id @default(uuid()) @db.Uuid
   companyId          String       @db.Uuid
@@ -135,19 +127,14 @@ model Movement {
   siteId             String       @db.Uuid
   type               MovementType
   grade              StockGrade   @default(GOOD)
-  // Signed: positive adds stock, negative removes stock.
   quantityBase       Decimal      @db.Decimal(18, 3)
-  // Steel only, signed like quantityBase.
   pieces             Int?
   weightKg           Decimal?     @db.Decimal(18, 3)
   enteredQuantity    Decimal?     @db.Decimal(18, 3)
   enteredUnit        String?
   reason             String?
-  // PO number, delivery slip, etc.
   reference          String?
   reversesMovementId String?      @db.Uuid
-  // The transfer this movement belongs to. No foreign key yet: the Transfer
-  // model is added by the transfers module.
   transferId         String?      @db.Uuid
   actorId            String       @db.Uuid
   createdAt          DateTime     @default(now())
@@ -161,4 +148,33 @@ model Movement {
 
   @@index([companyId, itemId, siteId, grade])
   @@index([transferId])
+}
+
+enum CountStatus {
+  PENDING
+  APPROVED
+  NO_DIFFERENCE
+}
+
+model Count {
+  id              String      @id @default(uuid()) @db.Uuid
+  companyId       String      @db.Uuid
+  itemId          String      @db.Uuid
+  siteId          String      @db.Uuid
+  countedQuantity Decimal     @db.Decimal(18, 3)
+  systemQuantity  Decimal     @db.Decimal(18, 3)
+  status          CountStatus @default(PENDING)
+  createdById     String      @db.Uuid
+  approvedById    String?     @db.Uuid
+  approvedAt      DateTime?
+  createdAt       DateTime    @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id])
+  item      Item    @relation(fields: [itemId], references: [id])
+  site      Site    @relation(fields: [siteId], references: [id])
+  createdBy User    @relation("CountCreatedBy", fields: [createdById], references: [id])
+  approvedBy User?  @relation("CountApprovedBy", fields: [approvedById], references: [id])
+
+  @@index([companyId, status])
+  @@index([itemId, siteId])
 }
