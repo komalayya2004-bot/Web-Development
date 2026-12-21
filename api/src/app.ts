@@ -6,6 +6,7 @@ import { authRouter } from './modules/auth/auth.routes.js';
 import { productsRouter } from './modules/items/products.routes.js';
 import { ledgerRouter } from './modules/ledger/ledger.routes.js';
 import { healthRouter } from './routes/health.js';
+import { countsRouter } from './modules/counts/counts.routes.js';
 
 export function createApp() {
   const app = express();
@@ -14,6 +15,7 @@ export function createApp() {
   app.use(express.json());
 
   const v1 = express.Router();
+  v1.use(countsRouter);
   v1.use(healthRouter);
   v1.use(authRouter);
   v1.use(productsRouter);
