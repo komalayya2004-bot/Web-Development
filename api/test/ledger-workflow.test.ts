@@ -20,6 +20,23 @@ let a: Tenant;
 let ctx: RequestContext;
 let showroomId: string;
 
+async function createTestTransfer(): Promise<string> {
+  const transfer = await prisma.transfer.create({
+    data: {
+      companyId: a.companyId,
+      sourceSiteId: a.siteId,
+      destinationSiteId: showroomId,
+      transferNumber: `TEST-${randomUUID()}`,
+      status: 'DISPATCHED',
+      createdById: a.userId,
+      dispatchedById: a.userId,
+      dispatchedAt: new Date(),
+    },
+  });
+
+  return transfer.id;
+}
+
 function post(inputs: CreateMovementInput[], options?: { allowWorkflowTypes?: boolean }) {
   return prisma.$transaction((tx) => postMovements(tx, ctx, inputs, options));
 }
@@ -63,7 +80,7 @@ describe('ledger: shared pieces for transfers', () => {
   });
 
   it('posts a dispatch atomically: the yard goes down by 10 and inTransit shows 10', async () => {
-    const transferId = randomUUID();
+    const transferId = await createTestTransfer();
 
     const created = await dispatch(10, transferId);
 
@@ -75,7 +92,7 @@ describe('ledger: shared pieces for transfers', () => {
   });
 
   it('receives 8 and books a transit loss of 2: yard down once by 10, showroom +8, inTransit 0', async () => {
-    const transferId = randomUUID();
+    const transferId = await createTestTransfer();
     await dispatch(10, transferId);
 
     await post(
@@ -154,7 +171,7 @@ describe('ledger: shared pieces for transfers', () => {
   });
 
   it('does not list the TRANSIT site in stock "sites"', async () => {
-    await dispatch(10, randomUUID());
+    await dispatch(10, await createTestTransfer());
 
     const { body } = await stock();
 

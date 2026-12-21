@@ -95,18 +95,18 @@ model UserSite {
 }
 
 model Item {
-  id        String   @id @default(uuid()) @db.Uuid
-  companyId String   @db.Uuid
-  code      String
-  name      String
-  category  String?
-  brand     String?
+  id               String   @id @default(uuid()) @db.Uuid
+  companyId        String   @db.Uuid
+  code             String
+  name             String
+  category         String?
+  brand            String?
   // KG, NOS, BAG, BOX, SQFT, LTR, MTR, ...
-  baseUnit  String
-  active    Boolean  @default(true)
+  baseUnit         String
+  active           Boolean  @default(true)
   // Transfers of these items (steel, cement) must start from a YARD site.
-  yardOnlyTransfer Boolean @default(false)
-  createdAt DateTime @default(now())
+  yardOnlyTransfer Boolean  @default(false)
+  createdAt        DateTime @default(now())
 
   company       Company        @relation(fields: [companyId], references: [id])
   movements     Movement[]
@@ -157,8 +157,7 @@ model Movement {
   // PO number, delivery slip, etc.
   reference          String?
   reversesMovementId String?      @db.Uuid
-  // The transfer this movement belongs to. No foreign key yet: the Transfer
-  // model is added by the transfers module.
+  // The transfer this immutable movement belongs to.
   transferId         String?      @db.Uuid
   actorId            String       @db.Uuid
   createdAt          DateTime     @default(now())
@@ -169,8 +168,7 @@ model Movement {
   actor                   User                 @relation(fields: [actorId], references: [id])
   reverses                Movement?            @relation("MovementReversal", fields: [reversesMovementId], references: [id], onDelete: Restrict)
   reversedBy              Movement[]           @relation("MovementReversal")
-  dispatchTransferLine    TransferLine?        @relation("TransferDispatchMovement")
-  receiveTransferLine     TransferLine?        @relation("TransferReceiveMovement")
+  transfer                Transfer?            @relation(fields: [transferId], references: [id], onDelete: Restrict)
   transferLossDiscrepancy TransferDiscrepancy? @relation("DiscrepancyLossMovement")
 
   @@index([companyId, itemId, siteId, grade])
@@ -190,6 +188,7 @@ enum TransferDiscrepancyStatus {
 
 model Transfer {
   lines             TransferLine[]
+  movements         Movement[]
   id                String         @id @default(uuid()) @db.Uuid
   companyId         String         @db.Uuid
   sourceSiteId      String         @db.Uuid
@@ -247,18 +246,13 @@ model TransferLine {
   dispatchedWeightKg Decimal? @db.Decimal(18, 3)
   receivedWeightKg   Decimal? @db.Decimal(18, 3)
 
-  dispatchMovementId String? @unique @db.Uuid
-  receiveMovementId  String? @unique @db.Uuid
-
   createdAt DateTime @default(now())
 
   company  Company  @relation(fields: [companyId], references: [id])
   transfer Transfer @relation(fields: [transferId], references: [id])
   item     Item     @relation(fields: [itemId], references: [id])
 
-  dispatchMovement Movement? @relation("TransferDispatchMovement", fields: [dispatchMovementId], references: [id])
-  receiveMovement  Movement? @relation("TransferReceiveMovement", fields: [receiveMovementId], references: [id])
-
+  @@unique([transferId, itemId, grade])
   @@index([companyId, transferId])
   @@index([companyId, itemId])
 }
