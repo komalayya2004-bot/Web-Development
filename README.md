@@ -194,6 +194,43 @@ Example stock response:
 | 400 `{"error":"Transfer movements must be created through the transfers workflow"}` | `POST /movements` with `TRANSFER_OUT`, `TRANSFER_IN`, `TRANSIT_LOSS`, or the "In transit" site |
 | 405 | `PUT`, `PATCH` or `DELETE` on a movement |
 
+## Units and steel
+
+Stock is held in each item's **base unit** (`Item.baseUnit`), to 3 decimals. An item can also allow other units (`ItemUnit`: 1 unit = `factorToBase` x base unit), set per item because conversions differ by brand.
+
+- **Entering a movement.** `POST /api/v1/movements` takes the quantity in exactly one of 3 ways:
+  - `quantityBase`: in the base unit.
+  - `enteredQuantity` + `enteredUnit`: in any unit the item allows. The API converts it with full precision and rounds to 3 decimals **once**, when it is stored. The entered values are stored too.
+  - `weightKg` + `pieces`: steel only, for example a bundle received by weight with a piece count. `quantityBase` = `weightKg`.
+
+  A unit the item does not allow returns 400 `Unit not allowed for this item`.
+- **Steel** (`Item.isSteel`, base unit KG). Every movement stores both `pieces` and `weightKg`, signed like `quantityBase`:
+  - One bar weighs `kgPerMetre` x standard length. The standard length is the item's `standardLengthM`, or 12 m for TMT and 6 m for pipes (rule 2).
+  - Issue by piece (`enteredUnit: "NOS"`): weight = pieces x kg per bar.
+  - Issue by kilo: pieces = weight / kg per bar, rounded. If the weight is not within 0.5% of a whole number of bars, the API returns 400 `Weight does not match a whole number of pieces`.
+  - Neither kg nor pieces can go below zero (409 `Insufficient stock` / `Insufficient pieces`).
+- **Showing stock in a unit.** `GET /api/v1/stock?productId=...&unit=BAG` shows every quantity in that unit, rounded to 3 decimals for display only, and adds `"unit"`. Without `unit` the response is unchanged. Steel items also show `pieces` (GOOD stock) next to `good` in each site.
+- **Item units.** `GET /api/v1/products/:id/units` lists the base unit and allowed units with factors; for steel it also gives `kgPerMetre`, `standardLengthM` and `kgPerPiece`. `POST /api/v1/products/:id/units` with `{ "unit": "TONNE", "factorToBase": 20 }` adds a unit (ADMIN or PURCHASE only, otherwise 403).
+
+```bash
+# Receive 2 t of TMT 12 mm by weight, with the bar count from the slip
+curl -X POST http://localhost:4000/api/v1/movements -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"itemId":"<TMT id>","siteId":"<yard id>","type":"RECEIPT","weightKg":2000,"pieces":188,"reference":"WB-118"}'
+
+# Issue 10 bars (stored as -106.56 kg and -10 pieces)
+curl -X POST http://localhost:4000/api/v1/movements -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"itemId":"<TMT id>","siteId":"<yard id>","type":"ISSUE","enteredQuantity":-10,"enteredUnit":"NOS"}'
+
+# Receive cement entered in kg (stored in bags)
+curl -X POST http://localhost:4000/api/v1/movements -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"itemId":"<cement id>","siteId":"<yard id>","type":"RECEIPT","enteredQuantity":500,"enteredUnit":"KG"}'
+
+# Stock in bars
+curl "http://localhost:4000/api/v1/stock?productId=<TMT id>&unit=NOS" -H "Authorization: Bearer $TOKEN"
+```
+
+The seeded TMT weights (0.888 kg/m for 12 mm, 1.58 kg/m for 16 mm) are **placeholders** until the client's standard-weight table arrives.
+
 ## For Transfers: how to use postMovements
 
 The transfers module posts its stock changes through `postMovements` in `api/src/modules/ledger/ledger.service.ts`:

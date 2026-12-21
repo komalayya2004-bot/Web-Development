@@ -46,6 +46,6 @@ ledgerRouter
 // Fixed address required by the client: GET /api/v1/stock?productId=
 ledgerRouter.get('/stock', async (req, res) => {
   const ctx = await getRequestContext(req);
-  const { productId } = stockQuerySchema.parse(req.query);
-  res.json(await getStock(ctx, productId));
+  const { productId, unit } = stockQuerySchema.parse(req.query);
+  res.json(await getStock(ctx, productId, unit));
 });

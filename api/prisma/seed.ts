@@ -7,7 +7,7 @@
 // anywhere but this machine. Only for a local database does it fall back to
 // the shared local password, with a warning. The password is never printed.
 import 'dotenv/config';
-import { MovementType, SiteType, StockGrade, UserRole } from '@prisma/client';
+import { MovementType, Prisma, SiteType, StockGrade, UserRole } from '@prisma/client';
 import { prisma } from '../src/lib/prisma.js';
 import { hashPassword } from '../src/modules/auth/auth.service.js';
 import { createMovement } from '../src/modules/ledger/ledger.service.js';
@@ -77,14 +77,51 @@ const KOVAI_USERS: { email: string; name: string; role: UserRole; sites: readonl
   { email: 'viewer@kovai.test', name: 'Kovai Viewer', role: UserRole.VIEWER, sites: ['Singanallur Showroom'] },
 ];
 
-// yardOnlyTransfer: transfers of steel (TMT) and cement must start from a YARD site.
-const KOVAI_ITEMS: { code: string; name: string; category: string; baseUnit: string; yardOnlyTransfer?: boolean }[] = [
-  { code: 'TMT-12-FE500D', name: 'TMT 12mm Fe500D', category: 'Steel', baseUnit: 'KG', yardOnlyTransfer: true },
-  { code: 'TMT-16-FE500D', name: 'TMT 16mm Fe500D', category: 'Steel', baseUnit: 'KG', yardOnlyTransfer: true },
+interface SeedItem {
+  code: string;
+  name: string;
+  category: string;
+  baseUnit: string;
+  // Transfers of steel (TMT) and cement must start from a YARD site.
+  yardOnlyTransfer?: boolean;
+  isSteel?: boolean;
+  standardLengthM?: number;
+  kgPerMetre?: number;
+  // Other units: 1 unit = factorToBase x the base unit.
+  units?: { unit: string; factorToBase: Prisma.Decimal.Value }[];
+}
+
+// PLACEHOLDER steel weights (kg per metre) until the client's standard-weight
+// table arrives (client open point 1; see docs/decision-log.md). These are the
+// usual nominal values for 12 mm and 16 mm TMT, not Kovai's brand figures.
+const TMT_12_KG_PER_METRE = 0.888;
+const TMT_16_KG_PER_METRE = 1.58;
+const TMT_LENGTH_M = 12;
+const BARS_PER_BUNDLE = 10; // Example only; bundle size varies by brand and diameter.
+
+const steelUnits = (kgPerMetre: number) => {
+  const kgPerPiece = new Prisma.Decimal(kgPerMetre).times(TMT_LENGTH_M);
+  return [
+    { unit: 'NOS', factorToBase: kgPerPiece },
+    { unit: 'BUNDLE', factorToBase: kgPerPiece.times(BARS_PER_BUNDLE) },
+  ];
+};
+
+const KOVAI_ITEMS: SeedItem[] = [
+  {
+    code: 'TMT-12-FE500D', name: 'TMT 12mm Fe500D', category: 'Steel', baseUnit: 'KG', yardOnlyTransfer: true,
+    isSteel: true, standardLengthM: TMT_LENGTH_M, kgPerMetre: TMT_12_KG_PER_METRE, units: steelUnits(TMT_12_KG_PER_METRE),
+  },
+  {
+    code: 'TMT-16-FE500D', name: 'TMT 16mm Fe500D', category: 'Steel', baseUnit: 'KG', yardOnlyTransfer: true,
+    isSteel: true, standardLengthM: TMT_LENGTH_M, kgPerMetre: TMT_16_KG_PER_METRE, units: steelUnits(TMT_16_KG_PER_METRE),
+  },
   { code: 'BIND-WIRE-20G', name: 'Binding Wire 20 Gauge', category: 'Steel', baseUnit: 'KG' },
-  { code: 'CEM-PPC-50', name: 'Cement PPC 50kg', category: 'Cement', baseUnit: 'BAG', yardOnlyTransfer: true },
-  { code: 'CEM-OPC53-50', name: 'Cement OPC 53 Grade 50kg', category: 'Cement', baseUnit: 'BAG', yardOnlyTransfer: true },
-  { code: 'PVC-1IN-6M', name: 'PVC Pipe 1in 6m', category: 'Plumbing', baseUnit: 'NOS' },
+  // 1 KG = 0.02 of a 50 kg bag.
+  { code: 'CEM-PPC-50', name: 'Cement PPC 50kg', category: 'Cement', baseUnit: 'BAG', yardOnlyTransfer: true, units: [{ unit: 'KG', factorToBase: '0.02' }] },
+  { code: 'CEM-OPC53-50', name: 'Cement OPC 53 Grade 50kg', category: 'Cement', baseUnit: 'BAG', yardOnlyTransfer: true, units: [{ unit: 'KG', factorToBase: '0.02' }] },
+  // 1 MTR = 1/6 of a 6 m pipe (stored as 0.166667).
+  { code: 'PVC-1IN-6M', name: 'PVC Pipe 1in 6m', category: 'Plumbing', baseUnit: 'NOS', units: [{ unit: 'MTR', factorToBase: new Prisma.Decimal(1).div(6) }] },
   { code: 'TILE-VIT-600-IVORY', name: 'Vitrified Tile 600x600 Ivory', category: 'Tiles', baseUnit: 'BOX' },
   { code: 'GRANITE-BLACK', name: 'Black Granite Slab', category: 'Stone', baseUnit: 'SQFT' },
   { code: 'PAINT-EMUL-20L', name: 'Interior Emulsion Paint 20L', category: 'Paint', baseUnit: 'LTR' },
@@ -137,22 +174,31 @@ async function upsertUser(
   return saved;
 }
 
-async function upsertItem(
-  companyId: string,
-  item: { code: string; name: string; category?: string; baseUnit: string; yardOnlyTransfer?: boolean },
-) {
+async function upsertItem(companyId: string, item: SeedItem) {
   const data = {
     name: item.name,
     category: item.category,
     baseUnit: item.baseUnit,
     yardOnlyTransfer: item.yardOnlyTransfer ?? false,
+    isSteel: item.isSteel ?? false,
+    standardLengthM: item.standardLengthM ?? null,
+    kgPerMetre: item.kgPerMetre ?? null,
     active: true,
   };
-  return prisma.item.upsert({
+  const saved = await prisma.item.upsert({
     where: { companyId_code: { companyId, code: item.code } },
     create: { companyId, code: item.code, ...data },
     update: data,
   });
+  for (const { unit, factorToBase } of item.units ?? []) {
+    const factor = new Prisma.Decimal(factorToBase).toDecimalPlaces(6);
+    await prisma.itemUnit.upsert({
+      where: { itemId_unit: { itemId: saved.id, unit } },
+      create: { companyId, itemId: saved.id, unit, factorToBase: factor },
+      update: { factorToBase: factor },
+    });
+  }
+  return saved;
 }
 
 async function postOpening(
