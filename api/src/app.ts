@@ -9,6 +9,7 @@ import { unitsRouter } from './modules/units/units.routes.js';
 import { cuttingRouter } from './modules/cutting/cutting.routes.js';
 import { regradesRouter } from './modules/grades/regrades.routes.js';
 import { reportsRouter } from './modules/reports/reports.routes.js';
+import { importsRouter } from './modules/loader/import.routes.js';
 import { healthRouter } from './routes/health.js';
 
 export function createApp() {
@@ -25,6 +26,7 @@ export function createApp() {
   v1.use(cuttingRouter);
   v1.use(regradesRouter);
   v1.use(reportsRouter);
+  v1.use(importsRouter);
   v1.use(ledgerRouter);
   app.use('/api/v1', v1);
 
