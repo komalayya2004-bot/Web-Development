@@ -18,9 +18,12 @@ import { getTransitSite } from '../ledger/transit-site.js';
 import {
   dispatchTransferSchema,
   receiveTransferSchema,
+  closeDiscrepancySchema,
   transferIdSchema,
+  discrepancyIdSchema,
   type DispatchTransferInput,
   type ReceiveTransferInput,
+  type CloseDiscrepancyInput,
 } from './transfers.schemas.js';
 
 import type {
@@ -1000,6 +1003,477 @@ export async function receiveTransfer(
             discrepancy: true,
           },
         },
+      },
+    });
+  }, {
+    ...TX_OPTIONS,
+    isolationLevel:
+      Prisma.TransactionIsolationLevel.ReadCommitted,
+  });
+}
+
+// Only an active General Manager may close discrepancies.
+async function assertClosurePermission(
+  tx: Prisma.TransactionClient,
+  ctx: RequestContext,
+): Promise<void> {
+  if (ctx.role !== UserRole.GENERAL_MANAGER) {
+    throw new HttpError(
+      403,
+      'Only the General Manager can close discrepancies',
+    );
+  }
+
+  const manager = await tx.user.findFirst({
+    where: {
+      id: ctx.userId,
+      companyId: ctx.companyId,
+      role: UserRole.GENERAL_MANAGER,
+      active: true,
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (!manager) {
+    throw new HttpError(
+      403,
+      'General Manager authorization is required',
+    );
+  }
+}
+
+async function validateClosureDiscrepancy(
+  tx: Prisma.TransactionClient,
+  ctx: RequestContext,
+  discrepancyId: string,
+) {
+  const discrepancy =
+    await tx.transferDiscrepancy.findFirst({
+      where: {
+        id: discrepancyId,
+        companyId: ctx.companyId,
+      },
+      include: {
+        transferLine: {
+          include: {
+            item: true,
+            transfer: {
+              include: {
+                sourceSite: true,
+                destinationSite: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+  if (!discrepancy) {
+    throw notFound();
+  }
+
+  const line = discrepancy.transferLine;
+  const transfer = line.transfer;
+
+  if (
+    line.companyId !== ctx.companyId ||
+    line.item.companyId !== ctx.companyId ||
+    transfer.companyId !== ctx.companyId ||
+    transfer.sourceSite.companyId !== ctx.companyId ||
+    transfer.destinationSite.companyId !== ctx.companyId
+  ) {
+    throw notFound();
+  }
+
+  if (discrepancy.status !== 'OPEN') {
+    throw new HttpError(
+      409,
+      'Discrepancy has already been closed',
+    );
+  }
+
+  if (
+    discrepancy.closedById !== null ||
+    discrepancy.closedAt !== null ||
+    discrepancy.lossMovementId !== null ||
+    discrepancy.closureReason !== null
+  ) {
+    throw new HttpError(
+      409,
+      'Discrepancy closure information is inconsistent',
+    );
+  }
+
+  if (
+    transfer.status !== 'RECEIVED' ||
+    !transfer.receivedAt ||
+    !transfer.receivedById ||
+    line.receivedQuantity === null
+  ) {
+    throw new HttpError(
+      409,
+      'Only received transfers can have discrepancies closed',
+    );
+  }
+
+  const expectedDifference =
+    line.dispatchedQuantity.minus(
+      line.receivedQuantity,
+    );
+
+  if (
+    !expectedDifference.equals(
+      discrepancy.quantityDifference,
+    ) ||
+    !expectedDifference.greaterThan(0)
+  ) {
+    throw new HttpError(
+      409,
+      'Discrepancy quantity is inconsistent',
+    );
+  }
+
+  if (
+    (line.dispatchedPieces === null) !==
+    (line.receivedPieces === null)
+  ) {
+    throw new HttpError(
+      409,
+      'Piece information is incomplete',
+    );
+  }
+
+  const expectedPieces =
+    line.dispatchedPieces === null ||
+    line.receivedPieces === null
+      ? null
+      : line.dispatchedPieces -
+        line.receivedPieces;
+
+  if (
+    expectedPieces !== discrepancy.piecesDifference ||
+    (expectedPieces ?? 0) < 0
+  ) {
+    throw new HttpError(
+      409,
+      'Discrepancy pieces are inconsistent',
+    );
+  }
+
+  if (
+    (line.dispatchedWeightKg === null) !==
+    (line.receivedWeightKg === null)
+  ) {
+    throw new HttpError(
+      409,
+      'Weight information is incomplete',
+    );
+  }
+
+  const expectedWeight =
+    line.dispatchedWeightKg === null ||
+    line.receivedWeightKg === null
+      ? null
+      : line.dispatchedWeightKg.minus(
+          line.receivedWeightKg,
+        );
+
+  if (
+    (expectedWeight === null) !==
+      (discrepancy.weightDifferenceKg === null) ||
+    (
+      expectedWeight !== null &&
+      (
+        !expectedWeight.equals(
+          discrepancy.weightDifferenceKg!,
+        ) ||
+        expectedWeight.lessThan(0)
+      )
+    )
+  ) {
+    throw new HttpError(
+      409,
+      'Discrepancy weight is inconsistent',
+    );
+  }
+
+  return discrepancy;
+}
+
+type ClosureDiscrepancy = Awaited<
+  ReturnType<typeof validateClosureDiscrepancy>
+>;
+
+function assertSteelWeightTolerance(
+  discrepancy: ClosureDiscrepancy,
+): void {
+  const line = discrepancy.transferLine;
+
+  const isSteel =
+    line.item.category?.trim().toLowerCase() ===
+    'steel';
+
+  if (!isSteel) {
+    return;
+  }
+
+  if (
+    line.dispatchedWeightKg === null ||
+    line.receivedWeightKg === null ||
+    !line.dispatchedWeightKg.greaterThan(0)
+  ) {
+    throw new HttpError(
+      409,
+      'Steel weight information is incomplete',
+    );
+  }
+
+  const difference =
+    line.dispatchedWeightKg
+      .minus(line.receivedWeightKg)
+      .abs();
+
+  const tolerance =
+    line.dispatchedWeightKg.mul('0.005');
+
+  if (
+    difference.greaterThan(tolerance) &&
+    !discrepancy.supervisorNote?.trim()
+  ) {
+    throw new HttpError(
+      409,
+      'Steel weight difference above 0.5% requires a yard supervisor note',
+    );
+  }
+}
+// Closes a discrepancy by recording an approved transit loss.
+export async function closeDiscrepancy(
+  ctx: RequestContext,
+  discrepancyId: string,
+  input: CloseDiscrepancyInput,
+) {
+  const id = discrepancyIdSchema
+    .parse(discrepancyId)
+    .toLowerCase();
+
+  const data = closeDiscrepancySchema.parse(input);
+
+  return prisma.$transaction(async (tx) => {
+    // 1. Verify General Manager authorization.
+    await assertClosurePermission(tx, ctx);
+
+    // 2. Locate the owning transfer within the company.
+    const existing =
+      await tx.transferDiscrepancy.findFirst({
+        where: {
+          id,
+          companyId: ctx.companyId,
+          transferLine: {
+            companyId: ctx.companyId,
+            transfer: {
+              companyId: ctx.companyId,
+            },
+          },
+        },
+        select: {
+          transferLine: {
+            select: {
+              transferId: true,
+            },
+          },
+        },
+      });
+
+    if (!existing) {
+      throw notFound();
+    }
+
+    // 3. Use the same lock as the receiving workflow.
+    await lockTransfer(
+      tx,
+      ctx.companyId,
+      existing.transferLine.transferId,
+    );
+
+    // 4. Re-read and validate after acquiring the lock.
+    const discrepancy =
+      await validateClosureDiscrepancy(
+        tx,
+        ctx,
+        id,
+      );
+
+    const line = discrepancy.transferLine;
+    const transfer = line.transfer;
+
+    if (
+      transfer.id !==
+      existing.transferLine.transferId
+    ) {
+      throw new HttpError(
+        409,
+        'Discrepancy transfer has changed',
+      );
+    }
+
+    // 5. Enforce the steel weight tolerance rule.
+    assertSteelWeightTolerance(discrepancy);
+
+    const transitSite = await getTransitSite(
+      tx,
+      ctx.companyId,
+    );
+
+    // 6. Verify the remaining stock belongs to
+    // this specific transfer and item.
+    const balance = await tx.movement.aggregate({
+      where: {
+        companyId: ctx.companyId,
+        transferId: transfer.id,
+        itemId: line.itemId,
+        siteId: transitSite.id,
+        grade: line.grade,
+      },
+      _sum: {
+        quantityBase: true,
+        pieces: true,
+        weightKg: true,
+      },
+    });
+
+    const transitQuantity =
+      balance._sum.quantityBase ??
+      new Prisma.Decimal(0);
+
+    if (
+      !transitQuantity.equals(
+        discrepancy.quantityDifference,
+      ) ||
+      balance._sum.pieces !==
+        discrepancy.piecesDifference ||
+      (
+        discrepancy.weightDifferenceKg === null
+          ? balance._sum.weightKg !== null
+          : !balance._sum.weightKg?.equals(
+              discrepancy.weightDifferenceKg,
+            )
+      )
+    ) {
+      throw new HttpError(
+        409,
+        'Discrepancy transit balance is inconsistent',
+      );
+    }
+
+    // 7. Convert Decimal values without silently
+    // losing precision at the ledger boundary.
+    const quantityLoss = Number(
+      discrepancy.quantityDifference.toString(),
+    );
+
+    const weightLoss =
+      discrepancy.weightDifferenceKg === null
+        ? undefined
+        : Number(
+            discrepancy.weightDifferenceKg.toString(),
+          );
+
+    if (
+      !new Prisma.Decimal(
+        quantityLoss.toString(),
+      ).equals(discrepancy.quantityDifference) ||
+      (
+        weightLoss !== undefined &&
+        !new Prisma.Decimal(
+          weightLoss.toString(),
+        ).equals(discrepancy.weightDifferenceKg!)
+      )
+    ) {
+      throw new HttpError(
+        409,
+        'Loss quantity cannot be represented safely',
+      );
+    }
+
+    // 8. Post a separate immutable loss movement.
+    // The source and destination are not changed.
+    const [lossMovement] = await postMovements(
+      tx,
+      ctx,
+      [
+        {
+          itemId: line.itemId,
+          siteId: transitSite.id,
+          type: MovementType.TRANSIT_LOSS,
+          grade: line.grade,
+
+          transferId: transfer.id,
+
+          quantityBase: -quantityLoss,
+
+          enteredQuantity: -quantityLoss,
+
+          enteredUnit: line.enteredUnit,
+
+          pieces:
+            discrepancy.piecesDifference === null
+              ? undefined
+              : -discrepancy.piecesDifference,
+
+          weightKg:
+            weightLoss === undefined
+              ? undefined
+              : -weightLoss,
+
+          reason: data.closureReason,
+
+          reference: transfer.transferNumber,
+        },
+      ],
+      {
+        allowWorkflowTypes: true,
+      },
+    );
+
+    // 9. Close the discrepancy exactly once.
+    const updated =
+      await tx.transferDiscrepancy.updateMany({
+        where: {
+          id,
+          companyId: ctx.companyId,
+          status: 'OPEN',
+          lossMovementId: null,
+        },
+        data: {
+          status: 'CLOSED',
+
+          closedById: ctx.userId,
+
+          closedAt: new Date(),
+
+          closureReason: data.closureReason,
+
+          lossMovementId: lossMovement.id,
+        },
+      });
+
+    if (updated.count !== 1) {
+      throw new HttpError(
+        409,
+        'Discrepancy has already been closed',
+      );
+    }
+
+    // 10. Return the completed discrepancy.
+    return tx.transferDiscrepancy.findFirstOrThrow({
+      where: {
+        id,
+        companyId: ctx.companyId,
+      },
+      include: {
+        lossMovement: true,
       },
     });
   }, {
