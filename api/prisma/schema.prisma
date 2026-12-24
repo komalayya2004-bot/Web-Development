@@ -8,7 +8,75 @@ datasource db {
 }
 
 model Company {
+  id           String        @id @default(uuid()) @db.Uuid
+  name         String
+  createdAt    DateTime      @default(now())
+
+  sites        Site[]
+  staffRoles   StaffRole[]
+  items        Item[]
+  itemVariants ItemVariant[]
+}
+
+model Site {
   id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
   name      String
   createdAt DateTime @default(now())
+
+  company   Company    @relation(fields: [companyId], references: [id])
+  locations Location[]
+
+  @@index([companyId])
+}
+
+model Location {
+  id        String   @id @default(uuid()) @db.Uuid
+  siteId    String   @db.Uuid
+  name      String
+  createdAt DateTime @default(now())
+
+  site Site @relation(fields: [siteId], references: [id])
+
+  @@unique([siteId, name])
+}
+
+model StaffRole {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String
+  createdAt DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, name])
+}
+
+model Item {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  code      String
+  name      String
+  baseUnit  String
+  createdAt DateTime @default(now())
+
+  company  Company        @relation(fields: [companyId], references: [id])
+  variants ItemVariant[]
+
+  @@unique([companyId, code])
+}
+
+model ItemVariant {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  itemId    String   @db.Uuid
+  code      String
+  name      String
+  createdAt DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id])
+  item    Item    @relation(fields: [itemId], references: [id])
+
+  @@unique([companyId, code])
+  @@index([itemId])
 }
