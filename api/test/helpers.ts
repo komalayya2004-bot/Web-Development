@@ -23,7 +23,7 @@ export interface Tenant {
 
 /** Movement rows reject DELETE (trigger), so clean up with TRUNCATE, which row-level triggers do not fire on. */
 export async function resetDatabase() {
-  await prisma.$executeRawUnsafe('TRUNCATE "Movement", "ItemUnit", "UserSite", "Item", "Site", "User", "Company" CASCADE');
+  await prisma.$executeRawUnsafe('TRUNCATE "ImportRow", "ImportRun", "Offcut", "Movement", "ItemUnit", "UserSite", "Item", "Site", "User", "Company" CASCADE');
 }
 
 /** Creates a company with one yard, its "In transit" site, one item and one active user, and logs that user in. */
@@ -60,4 +60,22 @@ export async function createTenant(server: Server, name: string, role: UserRole 
     token: res.body.token,
     headers: { Authorization: `Bearer ${res.body.token}` },
   };
+}
+
+/** Another user in tenant t's company with the given role, logged in. Returns their auth headers. */
+export async function loginAs(server: Server, t: Pick<Tenant, 'companyId'>, role: UserRole, siteIds: string[] = []) {
+  const email = `${role.toLowerCase()}-${t.companyId.slice(0, 8)}@example.test`;
+  await prisma.user.create({
+    data: {
+      companyId: t.companyId,
+      name: role,
+      email,
+      role,
+      passwordHash,
+      sites: { create: siteIds.map((siteId) => ({ siteId })) },
+    },
+  });
+  const res = await request(server).post('/api/v1/auth/login').send({ email, password: TEST_PASSWORD });
+  if (res.status !== 200) throw new Error(`Test login failed: ${res.status} ${JSON.stringify(res.body)}`);
+  return { Authorization: `Bearer ${res.body.token}` };
 }

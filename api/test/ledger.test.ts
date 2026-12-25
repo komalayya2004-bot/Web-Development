@@ -57,7 +57,7 @@ describe('ledger API', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       productId: a.itemId,
-      sites: [{ siteId: a.siteId, siteName: 'Company A yard', good: 75, seconds: 0, scrap: 0 }],
+      sites: [{ siteId: a.siteId, siteName: 'Company A yard', good: 75, available: 75, seconds: 0, scrap: 0 }],
       inTransit: 0,
     });
   });

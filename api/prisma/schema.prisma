@@ -15,12 +15,14 @@ model Company {
   name      String
   createdAt DateTime @default(now())
 
-  sites     Site[]
-  users     User[]
-  items     Item[]
-  itemUnits ItemUnit[]
-  movements Movement[]
-  counts    Count[]
+  sites      Site[]
+  users      User[]
+  items      Item[]
+  itemUnits  ItemUnit[]
+  movements  Movement[]
+  offcuts    Offcut[]
+  importRuns ImportRun[]
+  counts     Count[]
 }
 
 enum SiteType {
@@ -41,6 +43,7 @@ model Site {
   company   Company    @relation(fields: [companyId], references: [id])
   movements Movement[]
   users     UserSite[]
+  offcuts   Offcut[]
   counts    Count[]
 
   @@index([companyId])
@@ -68,11 +71,12 @@ model User {
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
 
-  company        Company    @relation(fields: [companyId], references: [id])
+  company        Company     @relation(fields: [companyId], references: [id])
   movements      Movement[]
   sites          UserSite[]
-  countsCounted  Count[]    @relation("CountCountedBy")
-  countsApproved Count[]    @relation("CountApprovedBy")
+  importRuns     ImportRun[]
+  countsCounted  Count[]     @relation("CountCountedBy")
+  countsApproved Count[]     @relation("CountApprovedBy")
 
   @@index([companyId])
 }
@@ -108,11 +112,14 @@ model Item {
   standardLengthM  Decimal? @db.Decimal(10, 3)
   // Standard steel weight per metre for this brand and diameter.
   kgPerMetre       Decimal? @db.Decimal(10, 4)
+  // HSN tax code as text, at least 4 digits (left-padded with zeros).
+  hsn              String?
   createdAt        DateTime @default(now())
 
   company   Company    @relation(fields: [companyId], references: [id])
   movements Movement[]
   units     ItemUnit[]
+  offcuts   Offcut[]
   counts    Count[]
 
   @@unique([companyId, code])
@@ -152,6 +159,17 @@ enum MovementType {
   TRANSIT_LOSS
 }
 
+// Rule 9: why stock was adjusted. OTHER needs a note (Movement.reason).
+enum AdjustmentReason {
+  BREAKAGE
+  WASTAGE_IN_CUTTING
+  MISCOUNT
+  FOUND
+  SAMPLE
+  THEFT_SUSPECTED
+  OTHER
+}
+
 enum StockGrade {
   GOOD
   SECONDS
@@ -162,28 +180,32 @@ enum StockGrade {
 // trigger (see the "ledger" migration) rejects UPDATE and DELETE. Corrections
 // are new REVERSAL rows that point at the movement they reverse.
 model Movement {
-  id                 String       @id @default(uuid()) @db.Uuid
-  companyId          String       @db.Uuid
-  itemId             String       @db.Uuid
-  siteId             String       @db.Uuid
+  id                 String            @id @default(uuid()) @db.Uuid
+  companyId          String            @db.Uuid
+  itemId             String            @db.Uuid
+  siteId             String            @db.Uuid
   type               MovementType
-  grade              StockGrade   @default(GOOD)
+  grade              StockGrade        @default(GOOD)
   // Signed: positive adds stock, negative removes stock.
-  quantityBase       Decimal      @db.Decimal(18, 3)
+  quantityBase       Decimal           @db.Decimal(18, 3)
   // Steel only, signed like quantityBase.
   pieces             Int?
-  weightKg           Decimal?     @db.Decimal(18, 3)
-  enteredQuantity    Decimal?     @db.Decimal(18, 3)
+  weightKg           Decimal?          @db.Decimal(18, 3)
+  enteredQuantity    Decimal?          @db.Decimal(18, 3)
   enteredUnit        String?
+  // Free-text note. Required when reasonCode is OTHER.
   reason             String?
+  reasonCode         AdjustmentReason?
+  // Cost per base unit (rule 4), set on RECEIPT and OPENING when known.
+  unitCost           Decimal?          @db.Decimal(18, 4)
   // PO number, delivery slip, etc.
   reference          String?
-  reversesMovementId String?      @db.Uuid
+  reversesMovementId String?           @db.Uuid
   // The transfer this movement belongs to. No foreign key yet: the Transfer
   // model is added by the transfers module.
-  transferId         String?      @db.Uuid
-  actorId            String       @db.Uuid
-  createdAt          DateTime     @default(now())
+  transferId         String?           @db.Uuid
+  actorId            String            @db.Uuid
+  createdAt          DateTime          @default(now())
 
   company    Company    @relation(fields: [companyId], references: [id])
   item       Item       @relation(fields: [itemId], references: [id])
@@ -191,9 +213,113 @@ model Movement {
   actor      User       @relation(fields: [actorId], references: [id])
   reverses   Movement?  @relation("MovementReversal", fields: [reversesMovementId], references: [id], onDelete: Restrict)
   reversedBy Movement[] @relation("MovementReversal")
+  offcuts    Offcut[]
 
   @@index([companyId, itemId, siteId, grade])
   @@index([transferId])
+}
+
+enum OffcutStatus {
+  AVAILABLE
+  USED
+  SCRAPPED
+}
+
+// A cut-off length of a steel bar or pipe (BRD R32). An AVAILABLE offcut is
+// GOOD stock: its weight stays in the site's GOOD balance with 0 pieces, since
+// it is no longer a full bar. Below the minimum usable length (rule 3) it is
+// SCRAPPED and its weight is regraded to SCRAP.
+model Offcut {
+  id                  String       @id @default(uuid()) @db.Uuid
+  companyId           String       @db.Uuid
+  itemId              String       @db.Uuid
+  siteId              String       @db.Uuid
+  lengthM             Decimal      @db.Decimal(10, 3)
+  // Exact weight booked for this offcut, so a later cut conserves weight to 3 decimals.
+  weightKg            Decimal      @db.Decimal(18, 3)
+  status              OffcutStatus
+  // The cut that produced it.
+  createdByMovementId String       @db.Uuid
+  createdAt           DateTime     @default(now())
+
+  company           Company  @relation(fields: [companyId], references: [id])
+  item              Item     @relation(fields: [itemId], references: [id])
+  site              Site     @relation(fields: [siteId], references: [id])
+  createdByMovement Movement @relation(fields: [createdByMovementId], references: [id])
+
+  @@index([companyId, itemId, siteId, status, lengthM])
+}
+
+enum ImportStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+enum ImportRowStatus {
+  // Loaded as given.
+  LOADED
+  // Loaded, with at least one correction or left-out stock line (see messages).
+  CORRECTED
+  // Not loaded at all.
+  SKIPPED
+}
+
+// One load of a client data file (BRD R38-R40). At most one QUEUED or RUNNING
+// run per company (partial unique index in the "data_loader" migration).
+// loaded + corrected + skipped = totalRows. For a dry run the item and
+// movement counts are what a real run would have done; nothing else is written.
+model ImportRun {
+  id                  String       @id @default(uuid()) @db.Uuid
+  companyId           String       @db.Uuid
+  fileName            String
+  // SHA-256 of the file when the run was started.
+  fileHash            String
+  dryRun              Boolean      @default(false)
+  status              ImportStatus @default(QUEUED)
+  totalRows           Int          @default(0)
+  loaded              Int          @default(0)
+  corrected           Int          @default(0)
+  skipped             Int          @default(0)
+  itemsCreated        Int          @default(0)
+  itemsUpdated        Int          @default(0)
+  movementsPosted     Int          @default(0)
+  // Opening lines already in the ledger from an earlier run, so not posted again.
+  movementsExisting   Int          @default(0)
+  // Non-zero stock cells in the file that were not loaded (any reason, skipped rows included).
+  stockLinesNotLoaded Int          @default(0)
+  // { MESSAGE_CODE: occurrences }
+  messageCounts       Json         @default("{}")
+  // Why a FAILED run failed.
+  error               String?
+  startedById         String       @db.Uuid
+  startedAt           DateTime     @default(now())
+  finishedAt          DateTime?
+
+  company   Company     @relation(fields: [companyId], references: [id])
+  startedBy User        @relation(fields: [startedById], references: [id])
+  rows      ImportRow[]
+
+  @@index([companyId, startedAt])
+}
+
+// One data row of the file and what happened to it.
+model ImportRow {
+  id           String          @id @default(uuid()) @db.Uuid
+  runId        String          @db.Uuid
+  // Spreadsheet row number (the header is row 1).
+  rowNumber    Int
+  status       ImportRowStatus
+  itemCode     String?
+  itemName     String?
+  messages     String[]
+  // Parallel to messages: one code per message, for counting.
+  messageCodes String[]
+
+  run ImportRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, rowNumber])
 }
 
 enum CountStatus {

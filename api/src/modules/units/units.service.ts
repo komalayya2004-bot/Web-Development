@@ -40,7 +40,7 @@ const round3 = (value: Decimal): Decimal => value.toDecimalPlaces(QTY_DECIMALS, 
 /** A Decimal as a plain number rounded to 3 decimals, for responses only. */
 export const displayNumber = (value: Decimal): number => Number(round3(value).toFixed(QTY_DECIMALS));
 
-const isPipe = (item: UnitItem) => /pipe/i.test(`${item.category ?? ''} ${item.name} ${item.code}`);
+export const isPipe = (item: Pick<UnitItem, 'category' | 'name' | 'code'>) => /pipe/i.test(`${item.category ?? ''} ${item.name} ${item.code}`);
 
 /**
  * Standard length of one bar or pipe in metres: the item's own value, else

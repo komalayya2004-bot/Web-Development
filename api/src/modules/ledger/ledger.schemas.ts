@@ -1,4 +1,4 @@
-import { MovementType, StockGrade } from '@prisma/client';
+import { AdjustmentReason, MovementType, StockGrade } from '@prisma/client';
 import { z } from 'zod';
 
 const MAX_ABS = 1e15; // Decimal(18,3) holds up to 15 integer digits.
@@ -12,6 +12,21 @@ const decimal3 = z
   .refine(hasAtMost3Decimals, 'At most 3 decimal places');
 
 const optionalText = z.string().trim().min(1).max(500).optional();
+
+const hasAtMost4Decimals = (v: number) => Math.abs(v * 1e4 - Math.round(v * 1e4)) < 1e-6;
+
+/** Cost per base unit (rule 4): not negative, at most 4 decimals. */
+export const unitCostSchema = z
+  .number()
+  .finite()
+  .nonnegative()
+  .refine((v) => v < 1e14, 'Value is too large')
+  .refine(hasAtMost4Decimals, 'At most 4 decimal places');
+
+/** Movement types that may carry a unitCost. */
+const COSTED_TYPES: ReadonlySet<MovementType> = new Set([MovementType.RECEIPT, MovementType.OPENING]);
+
+export const OTHER_NEEDS_NOTE = 'Reason OTHER needs a note';
 
 const nonZero = (name: string) => decimal3.refine((v) => v !== 0, `${name} cannot be zero`);
 
@@ -30,7 +45,11 @@ const movementObject = z
     // Entry in any unit the item allows (BRD R27); converted to quantityBase.
     enteredQuantity: nonZero('enteredQuantity').optional(),
     enteredUnit: z.string().trim().min(1).max(50).optional(),
+    // Note. Required when reasonCode is OTHER (rule 9).
     reason: optionalText,
+    reasonCode: z.nativeEnum(AdjustmentReason).optional(),
+    // Cost per base unit; RECEIPT and OPENING only.
+    unitCost: unitCostSchema.optional(),
     reference: optionalText,
     reversesMovementId: z.string().uuid().optional(),
     // Set only by the transfers workflow.
@@ -59,8 +78,21 @@ function checkQuantityEntry(m: Partial<MovementObject>, ctx: z.RefinementCtx, ht
   }
 }
 
+/** Rule 9 and rule 4 checks shared by the service and HTTP schemas. */
+function checkReasonAndCost(m: Partial<MovementObject>, ctx: z.RefinementCtx) {
+  if (m.reasonCode === AdjustmentReason.OTHER && !m.reason) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: OTHER_NEEDS_NOTE, path: ['reason'] });
+  }
+  if (m.unitCost !== undefined && m.type !== undefined && !COSTED_TYPES.has(m.type)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'unitCost can be set only on RECEIPT or OPENING', path: ['unitCost'] });
+  }
+}
+
 /** One movement as the ledger service accepts it (see postMovements). */
-export const movementInputSchema = movementObject.superRefine((m, ctx) => checkQuantityEntry(m, ctx, false));
+export const movementInputSchema = movementObject.superRefine((m, ctx) => {
+  checkQuantityEntry(m, ctx, false);
+  checkReasonAndCost(m, ctx);
+});
 
 export type CreateMovementInput = z.infer<typeof movementInputSchema>;
 
@@ -68,7 +100,10 @@ export type CreateMovementInput = z.infer<typeof movementInputSchema>;
 export const createMovementSchema = movementObject
   .omit({ transferId: true })
   .strict()
-  .superRefine((m, ctx) => checkQuantityEntry(m, ctx, true));
+  .superRefine((m, ctx) => {
+    checkQuantityEntry(m, ctx, true);
+    checkReasonAndCost(m, ctx);
+  });
 
 export const listMovementsQuerySchema = z.object({
   itemId: z.string().uuid().optional(),

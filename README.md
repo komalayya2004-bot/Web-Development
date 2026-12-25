@@ -192,6 +192,7 @@ Example stock response:
 | 404 `{"error":"Not found"}` | The item, site or movement belongs to another company or does not exist |
 | 409 `{"error":"Insufficient stock","available":n}` | The movement would take stock in that site and grade below zero |
 | 400 `{"error":"Transfer movements must be created through the transfers workflow"}` | `POST /movements` with `TRANSFER_OUT`, `TRANSFER_IN`, `TRANSIT_LOSS`, or the "In transit" site |
+| 400 `{"error":"Regrades must be created through the regrades or cutting workflow"}` | `POST /movements` with type `REGRADE` |
 | 405 | `PUT`, `PATCH` or `DELETE` on a movement |
 
 ## Units and steel
@@ -230,6 +231,45 @@ curl "http://localhost:4000/api/v1/stock?productId=<TMT id>&unit=NOS" -H "Author
 ```
 
 The seeded TMT weights (0.888 kg/m for 12 mm, 1.58 kg/m for 16 mm) are **placeholders** until the client's standard-weight table arrives.
+
+## Cutting, grades and the seconds/scrap statement
+
+**Grades.** Stock is GOOD, SECONDS or SCRAP. Only GOOD stock is available. Each site in `GET /api/v1/stock` has an `available` field, which always equals `good`. Seconds and scrap are shown separately and are never available to issue or to a showroom (BRD R35).
+
+**Cost.** `RECEIPT` and `OPENING` movements can carry `unitCost`, the cost per base unit (rule 4).
+
+**Cutting** (`POST /api/v1/cuts`, YARD_SUPERVISOR or ADMIN, yard sites only, steel items with `kgPerMetre`):
+
+```json
+{ "itemId": "...", "siteId": "<yard>", "fromFullBar": true, "cutLengthsM": [5, 4], "reference": "DS-104" }
+```
+
+- Give `fromFullBar: true` or `fromOffcutId`. If the cut lengths add up to more than the source length, it returns 400.
+- Each cut piece is issued (`ISSUE`, weight = length x kg/m). For a full bar, the first issue also carries `pieces: -1`.
+- The remainder:
+  - **At or above the minimum usable length** (1 m for TMT, 0.5 m for pipes; rule 3): it becomes an `AVAILABLE` offcut. Its weight stays in GOOD stock with 0 pieces, because it is no longer a full bar.
+  - **Below the minimum**: it is regraded to SCRAP (`REGRADE`, reason `WASTAGE_IN_CUTTING`) and the offcut is recorded as `SCRAPPED`.
+- Weight is conserved exactly: source weight = issued weight + remainder weight.
+- The response has `source`, `issuedWeightKg`, `remainder`, `offcut` and `movements`.
+
+`GET /api/v1/offcuts?itemId=&siteId=&minLengthM=2` lists `AVAILABLE` offcuts at least that long, shortest first.
+
+**Regrading** (`POST /api/v1/regrades`):
+
+```json
+{ "itemId": "...", "siteId": "...", "quantity": 4, "enteredUnit": "BOX", "toGrade": "SECONDS", "reasonCode": "BREAKAGE", "note": "Dropped pallet" }
+```
+
+- The allowed moves are GOOD to SECONDS, GOOD to SCRAP, and SECONDS to SCRAP (`fromGrade` defaults to GOOD).
+- `reasonCode` is one of `BREAKAGE`, `WASTAGE_IN_CUTTING`, `MISCOUNT`, `FOUND`, `SAMPLE`, `THEFT_SUSPECTED`, `OTHER`. `OTHER` needs a `note`.
+- An entry above **20 boxes, 100 kg or Rs 10,000 at average cost** needs an ADMIN. Anyone else gets 403 `Regrading above the limit needs an administrator` (rule 7).
+- `POST /api/v1/movements` refuses `REGRADE` (400), so the limit can't be bypassed.
+
+**Statement** (`GET /api/v1/reports/seconds-scrap?date=YYYY-MM-DD`, ADMIN, GENERAL_MANAGER or VIEWER; add `&format=csv` for CSV):
+
+- One row per site, category, item and grade: the SECONDS and SCRAP quantity as at the end of that date (India time; the default is today).
+- Value at cost: seconds = quantity x average receipt cost up to that date x 50%; scrap = 0. `valueAtCost` is null if the item has no costed receipt.
+- Totals per site and overall.
 
 ## For Transfers: how to use postMovements
 
@@ -278,6 +318,62 @@ const movements = await prisma.$transaction(async (tx) => {
 
 Receiving 8 of the 10 moves `-8` off the TRANSIT site and `+8` onto the destination (`TRANSFER_IN`). A shortfall of 2 is booked as `TRANSIT_LOSS` with `-2` on the TRANSIT site. `GET /api/v1/stock` then shows the destination +8 and `inTransit` 0.
 
+## Data loader (client item file)
+
+Loads the client's item file (BRD R38-R40) as a background job and writes a row-by-row report of what was loaded, corrected or left out. The file is confidential: put it in `api/data/` (git-ignored, as is every `*.xlsx`) and never commit it.
+
+The file has one sheet, `ITEMMASTER`, with the header in row 1: `ITEM_NAME, GRP, BRAND, UOM, ALT_UOM, CONV, QTY_GP, QTY_SC, QTY_SN, QTY_UK, QTY_KP, RATE, HSN` (other columns are ignored). The quantity columns load as opening stock (`OPENING`, grade GOOD, `unitCost` = RATE per base unit) into Gandhipuram Showroom, Saibaba Colony Showroom, Singanallur Showroom, Ukkadam Yard and Kalapatti Yard. Nothing is ever posted to "In transit".
+
+**From the command line** (runs the import directly, without the queue, for Kovai Build Mart as `admin@kovai.test`; run `npm run seed` first):
+
+```bash
+cd api
+npm run import:local -- --dry-run                 # full report totals, writes nothing (not even the run)
+npm run import:local                              # loads api/data/KBM_ITEMMASTER_17NOV.xlsx
+npm run import:local -- --file OTHER_FILE.xlsx    # another file in api/data/
+```
+
+**Through the API** (ADMIN only; 403 for other roles; a run of another company is 404). The API process runs the queue worker on the existing Redis.
+
+```bash
+# Start: 202 { "runId": "..." }. "dryRun": true stores the run and its report but no items or stock.
+curl -X POST http://localhost:4000/api/v1/imports -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{ "fileName": "KBM_ITEMMASTER_17NOV.xlsx" }'
+
+# Status (QUEUED, RUNNING, DONE, FAILED) and totals
+curl http://localhost:4000/api/v1/imports/$RUN_ID -H "Authorization: Bearer $TOKEN"
+
+# Row-by-row report as JSON, or as a CSV download
+curl http://localhost:4000/api/v1/imports/$RUN_ID/report -H "Authorization: Bearer $TOKEN"
+curl "http://localhost:4000/api/v1/imports/$RUN_ID/report?format=csv" -H "Authorization: Bearer $TOKEN" -o report.csv
+```
+
+- `fileName` must be a plain `.xlsx` file name in the data folder (400 for a path; 404 if it is not there). Set `IMPORT_DATA_DIR` to read from another folder.
+- Only one run per company can be QUEUED or RUNNING at a time (409 otherwise).
+- A run fails (status FAILED, with `error`) if the sheet or a column is missing, a site is missing, or the file changed after the run was started.
+
+**Totals.** `loaded + corrected + skipped = totalRows` (the non-blank data rows). A row is LOADED when nothing needed changing, CORRECTED when it loaded with at least one message, and SKIPPED when nothing was loaded. `stockLinesNotLoaded` counts non-zero stock cells that were not loaded (skipped rows included), and `messageCounts` counts messages by type. Report row numbers are spreadsheet row numbers (the header is row 1).
+
+**Running it again** gives the same report and the same row and message totals. Items are matched by code and updated (`itemsUpdated`), their units upserted, and an opening line whose reference (`import:<itemCode>:<siteName>`) is already in the ledger is not posted again (`movementsExisting`, kept unique by a partial index). So `itemsCreated` and `movementsPosted` are 0 the second time. A dry run's counts are what a real run would do now.
+
+**Rules** (`api/src/modules/loader/rules.ts`; the reasons are in the decision log):
+
+| Field | Rule |
+| ----- | ---- |
+| Item code | Normalised name + brand + unit, upper case, non-alphanumerics as `-`, at most 40 characters, plus 8 hex characters of a SHA-256 hash, e.g. `VITRIFIED-TILE-600X600-IVORY-ACME-BOX-1A2B3C4D`. The same input always gives the same code |
+| ITEM_NAME | Trimmed, spaces collapsed. Blank: row SKIPPED |
+| BRAND | Trimmed, upper case |
+| UOM | NOS/Nos./NO/PCS/PC = NOS; KG/KGS = KG; BAG/BAGS = BAG; MTR/MTRS/RMT = MTR; MT = tonne; BOX/BOXES = BOX; SQFT/SFT = SQFT; LTR/LTRS/L = LTR; TIN, PKT, COIL, SET kept. Anything else: row SKIPPED |
+| Duplicate | Same code as an earlier row: SKIPPED, "Duplicate of row N ...", its stock is not added |
+| GRP | Upper case; CEM, STE, TIL/TILE, HAR, FIT, PLU, PAI, ELE map to the full group, and so do HW, SAN, PIP/PIPE. Blank: guessed from the name when exactly one keyword group matches, else UNCATEGORISED |
+| Steel | GRP STEEL or TMT in the name: `isSteel`, `yardOnlyTransfer`. A size of 8, 10, 12, 16, 20 or 25 mm in the name sets `kgPerMetre` (0.395, 0.617, 0.888, 1.58, 2.47, 3.85) and `standardLengthM` 12 |
+| Cement | GRP CEMENT, or CEMENT/PPC/OPC in the name: `yardOnlyTransfer` |
+| HSN | Text, left-padded with zeros to 4 digits. Blank stays blank, with a message |
+| RATE | Above 0: opening `unitCost`. 0 or blank: no cost, with a message |
+| ALT_UOM, CONV | Kept only if both are given, CONV > 0 and ALT_UOM is a different unit: 1 ALT_UOM = CONV x UOM. When CONV > 1, UOM NOS with ALT_UOM MTR and UOM BOX with ALT_UOM SQFT are read the other way (1 NOS = CONV MTR, 1 BOX = CONV SQFT), so factorToBase = 1/CONV (inferred, with a message) |
+| Quantities | Negative, not a number, or a fraction of a count unit (NOS, BAG, BOX, TIN, PKT, SET, COIL): that site is not loaded, the rest of the row is. Other units load to 3 decimals |
+| Steel stock | Yard steel (QTY_UK, QTY_KP) is not loaded (open point 5). Showroom steel loads in kg with pieces = kg / bar weight, rounded (a message if not within 0.5%); not loaded if the unit is not KG or the size is unknown |
+
 ## API scripts
 
 | Script | What it does |
@@ -285,9 +381,10 @@ Receiving 8 of the 10 moves `-8` off the TRANSIT site and `+8` onto the destinat
 | `npm run dev` | Start the API with `tsx` in watch mode |
 | `npm run build` | Compile TypeScript to `dist/` with `tsc` |
 | `npm start` | Run the compiled API from `dist/` |
-| `npm test` | Run Vitest tests (needs Postgres and Redis running). The ledger tests truncate the Company, Site, User, Item and Movement tables in the database `DATABASE_URL` points at |
+| `npm test` | Run Vitest tests (needs Postgres and Redis running). The tests truncate the Company, Site, User, Item, Movement and import tables in the database `DATABASE_URL` points at |
 | `npm run prisma:migrate` | `prisma migrate dev` |
 | `npm run seed` | Load sample data. Set `SEED_PASSWORD` for any database that is not on your machine |
+| `npm run import:local -- [--dry-run] [--file <name>]` | Import an item file from `api/data/` for Kovai Build Mart, without the queue, and print the totals (see Data loader) |
 
 ## Project layout
 
@@ -297,7 +394,9 @@ api/
   src/index.ts           HTTP server with Socket.io attached
   src/app.ts             Express app (routes under /api/v1)
   src/modules/           Feature modules (auth, orgs, items, ledger, receiving, transfers, counts, loader)
-  src/workers/           BullMQ workers
+  src/workers/           BullMQ workers (data imports)
+  src/cli/               Command-line scripts (import:local)
+  data/                  Client data files: git-ignored, never committed
   test/                  Vitest + Supertest tests
 web/                     React app (Vite)
 docs/decision-log.md     Architecture and product decisions
