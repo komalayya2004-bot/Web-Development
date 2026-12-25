@@ -10,7 +10,7 @@ import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/prisma.js';
 import { redis } from '../src/lib/redis.js';
 import { importItemFile, type ImportTotals } from '../src/modules/loader/import.service.js';
-import { itemCode, SITE_COLUMNS, STEEL_YARD_MESSAGE } from '../src/modules/loader/rules.js';
+import { itemCode, planRow, SITE_COLUMNS, STEEL_YARD_MESSAGE } from '../src/modules/loader/rules.js';
 import { closeImportQueues, startImportWorker } from '../src/workers/import.worker.js';
 import { FIXTURE_FILE, FIXTURE_ROW_COUNT, writeFixtureWorkbook } from './fixtures/item-master.fixture.js';
 import { createTenant, loginAs, resetDatabase, type Tenant } from './helpers.js';
@@ -121,13 +121,13 @@ describe('data loader rules (one run of the fixture)', () => {
     expect(totals.totalRows).toBe(FIXTURE_ROW_COUNT);
     expect(totals.loaded + totals.corrected + totals.skipped).toBe(FIXTURE_ROW_COUNT);
     expect(totals).toMatchObject({
-      totalRows: 24,
+      totalRows: 25,
       loaded: 3,
-      corrected: 17,
+      corrected: 18,
       skipped: 4,
-      itemsCreated: 20,
+      itemsCreated: 21,
       itemsUpdated: 0,
-      movementsPosted: 21,
+      movementsPosted: 22,
       movementsExisting: 0,
       stockLinesNotLoaded: 11,
     });
@@ -137,12 +137,12 @@ describe('data loader rules (one run of the fixture)', () => {
     expect(totals.messageCounts).toMatchObject({ DUPLICATE: 2, UOM_MAPPED: 5, QTY_NEGATIVE: 1, STEEL_YARD: 1 });
 
     const c = await counts(t);
-    expect(c.items).toBe(1 + 20); // the helper's own item plus the file's
-    expect(c.movements).toBe(21);
+    expect(c.items).toBe(1 + 21); // the helper's own item plus the file's
+    expect(c.movements).toBe(22);
   });
 
   it('numbers report rows as spreadsheet rows and leaves blank rows out', () => {
-    expect([...rows.keys()]).toEqual([...Array.from({ length: 22 }, (_, i) => i + 2), 25, 26]);
+    expect([...rows.keys()]).toEqual([...Array.from({ length: 22 }, (_, i) => i + 2), 25, 26, 27]);
     expect(row(2)).toMatchObject({ status: 'LOADED', itemName: 'Vitrified Tile 600x600 Ivory', messages: [] });
     expect(row(18).status).toBe('LOADED');
     expect(row(25).status).toBe('LOADED');
@@ -270,10 +270,30 @@ describe('data loader rules (one run of the fixture)', () => {
     expect(row(19).messages).toContain(
       '1 MTR = 1/6 NOS: direction inferred (UOM NOS, CONV more than 1), pending client confirmation',
     );
+    // BOX with ALT_UOM SQFT, CONV 15: one box covers 15 sq ft, so 1 SQFT = 1/15 BOX.
+    expect(await units(27)).toEqual([{ unit: 'SQFT', factor: 0.066667 }]);
+    expect(row(27)).toMatchObject({
+      status: 'CORRECTED',
+      messages: ['1 SQFT = 1/15 BOX: direction inferred (UOM BOX, CONV more than 1), pending client confirmation'],
+    });
+    const [boxStock] = await stockAt(27, 'Gandhipuram Showroom');
+    expect(Number(boxStock.quantityBase)).toBe(6); // stock stays in boxes
     expect(await units(20)).toEqual([]);
     expect(row(20).messages).toContain('Conversion dropped: ALT_UOM LTR is the same unit as UOM');
     expect(await units(21)).toEqual([]);
     expect(row(21).messages).toContain('Conversion dropped: ALT_UOM and CONV must both be given');
+  });
+
+  it('inverts only when CONV is more than 1 (BOX/SQFT with CONV 0.5 keeps the general rule)', () => {
+    const planned = planRow(
+      {
+        rowNumber: 2,
+        cells: { ITEM_NAME: 'Small Tile', GRP: 'TILES', BRAND: 'ACME', UOM: 'BOX', ALT_UOM: 'SQFT', CONV: 0.5, RATE: 10, HSN: 6908 },
+      },
+      new Map(),
+    );
+    expect(planned.item!.units).toEqual([{ unit: 'SQFT', factorToBase: '0.5' }]);
+    expect(planned.messages).toEqual([]);
   });
 
   it('skips a duplicate row (same name, brand and unit) without adding its stock', async () => {
@@ -340,7 +360,7 @@ describe('data loader runs', () => {
 
     expect(second.status).toBe('DONE');
     expect(fileTotals(second.totals)).toEqual(fileTotals(first.totals));
-    expect(second.totals).toMatchObject({ itemsCreated: 0, itemsUpdated: 20, movementsPosted: 0, movementsExisting: 21 });
+    expect(second.totals).toMatchObject({ itemsCreated: 0, itemsUpdated: 21, movementsPosted: 0, movementsExisting: 22 });
     expect(afterSecond).toEqual(afterFirst);
 
     const firstRows = await report(t, first.id);
@@ -366,7 +386,7 @@ describe('data loader runs', () => {
     const before = await counts(t);
     const run = await runImport(t, { dryRun: true });
     expect(run).toMatchObject({ status: 'DONE', dryRun: true });
-    expect(run.totals).toMatchObject({ totalRows: FIXTURE_ROW_COUNT, itemsCreated: 20, movementsPosted: 21 });
+    expect(run.totals).toMatchObject({ totalRows: FIXTURE_ROW_COUNT, itemsCreated: 21, movementsPosted: 22 });
     expect(await counts(t)).toEqual(before);
     expect(await report(t, run.id)).toHaveLength(FIXTURE_ROW_COUNT);
   });

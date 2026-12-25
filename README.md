@@ -370,7 +370,7 @@ curl "http://localhost:4000/api/v1/imports/$RUN_ID/report?format=csv" -H "Author
 | Cement | GRP CEMENT, or CEMENT/PPC/OPC in the name: `yardOnlyTransfer` |
 | HSN | Text, left-padded with zeros to 4 digits. Blank stays blank, with a message |
 | RATE | Above 0: opening `unitCost`. 0 or blank: no cost, with a message |
-| ALT_UOM, CONV | Kept only if both are given, CONV > 0 and ALT_UOM is a different unit: 1 ALT_UOM = CONV x UOM. UOM NOS with ALT_UOM MTR and CONV > 1: 1 MTR = 1/CONV NOS (inferred, with a message) |
+| ALT_UOM, CONV | Kept only if both are given, CONV > 0 and ALT_UOM is a different unit: 1 ALT_UOM = CONV x UOM. When CONV > 1, UOM NOS with ALT_UOM MTR and UOM BOX with ALT_UOM SQFT are read the other way (1 NOS = CONV MTR, 1 BOX = CONV SQFT), so factorToBase = 1/CONV (inferred, with a message) |
 | Quantities | Negative, not a number, or a fraction of a count unit (NOS, BAG, BOX, TIN, PKT, SET, COIL): that site is not loaded, the rest of the row is. Other units load to 3 decimals |
 | Steel stock | Yard steel (QTY_UK, QTY_KP) is not loaded (open point 5). Showroom steel loads in kg with pieces = kg / bar weight, rounded (a message if not within 0.5%); not loaded if the unit is not KG or the size is unknown |
 

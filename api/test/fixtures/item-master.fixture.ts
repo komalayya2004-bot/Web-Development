@@ -41,6 +41,7 @@ export const ROWS: (FixtureRow | null)[] = [
   /* 24 blank row */ null,
   /* 25 clean, yard */ { ITEM_NAME: 'Grout Powder Grey', GRP: 'Tiles', BRAND: 'ACME', UOM: 'KG', QTY_KP: 15.5, RATE: 30, HSN: 3824 },
   /* 26 quantity not a number */ { ITEM_NAME: 'Cable Tie 200mm', GRP: 'ELECTRICAL', BRAND: 'SPARKO', UOM: 'PKT', QTY_GP: 'ten', QTY_SC: 2, RATE: 90, HSN: 3926 },
+  /* 27 BOX/SQFT inferred */ { ITEM_NAME: 'Glazed Wall Tile 300x450', GRP: 'TILES', BRAND: 'ACME', UOM: 'BOX', ALT_UOM: 'SQFT', CONV: 15, QTY_GP: 6, RATE: 700, HSN: 6908 },
 ];
 
 /** Non-blank data rows. */

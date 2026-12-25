@@ -291,6 +291,12 @@ function unitCostFor(cell: CellValue | undefined, msgs: RowMessages): number | u
   return rate.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toNumber();
 }
 
+/**
+ * UOM>ALT_UOM pairs where a CONV above 1 is read as "1 UOM = CONV ALT_UOM",
+ * the opposite of the general rule (decision log, pending client confirmation).
+ */
+export const INVERTED_CONVERSIONS: ReadonlySet<string> = new Set(['NOS>MTR', 'BOX>SQFT']);
+
 function conversionFor(cells: RawRow['cells'], baseUnit: string, msgs: RowMessages): PlannedItem['units'] {
   const altRaw = text(cells.ALT_UOM);
   const conv = numberCell(cells.CONV);
@@ -306,12 +312,13 @@ function conversionFor(cells: RawRow['cells'], baseUnit: string, msgs: RowMessag
   if (alt === baseUnit) return drop(`ALT_UOM ${alt} is the same unit as UOM`);
 
   let factor = conv;
-  if (baseUnit === 'NOS' && alt === 'MTR' && conv.greaterThan(1)) {
-    // "1 NOS = CONV MTR" (a pipe or coil of CONV metres), so 1 MTR = 1/CONV NOS.
+  if (INVERTED_CONVERSIONS.has(`${baseUnit}>${alt}`) && conv.greaterThan(1)) {
+    // The file means 1 UOM = CONV ALT_UOM (a pipe of CONV metres, a box of CONV
+    // square feet), so 1 ALT_UOM = 1/CONV UOM.
     factor = new Decimal(1).div(conv);
     msgs.add(
       'CONVERSION_INFERRED',
-      `1 MTR = 1/${conv.toString()} NOS: direction inferred (UOM NOS, CONV more than 1), pending client confirmation`,
+      `1 ${alt} = 1/${conv.toString()} ${baseUnit}: direction inferred (UOM ${baseUnit}, CONV more than 1), pending client confirmation`,
     );
   }
   const rounded = factor.toDecimalPlaces(6, Decimal.ROUND_HALF_UP);
