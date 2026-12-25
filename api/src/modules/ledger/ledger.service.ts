@@ -6,6 +6,7 @@ import { prisma } from '../../lib/prisma.js';
 import { movementInputSchema, type CreateMovementInput, type ListMovementsQuery } from './ledger.schemas.js';
 import type { RequestContext } from '../auth/request-context.js';
 import { displayNumber, fromBase, normalizeUnit, resolveQuantities, type ResolvedQuantities } from '../units/units.service.js';
+import { verifiedTransferMovementSchema } from './ledger.schemas.js';
 
 // 50+ concurrent writers on one stock bucket queue on the advisory lock, so
 // allow more than Prisma's defaults (2s wait for a connection, 5s per tx).
@@ -68,6 +69,22 @@ export interface PostMovementsOptions {
   allowRegrade?: boolean;
 }
 
+function usesVerifiedTransferQuantity(
+  input: CreateMovementInput,
+  options: PostMovementsOptions,
+): boolean {
+  return (
+    options.allowWorkflowTypes === true &&
+    WORKFLOW_ONLY_TYPES.has(input.type) &&
+    input.transferId !== undefined &&
+    input.quantityBase !== undefined &&
+    (
+      input.enteredQuantity !== undefined ||
+      input.enteredUnit !== undefined
+    )
+  );
+}
+
 interface Bucket {
   itemId: string;
   siteId: string;
@@ -106,7 +123,11 @@ export async function postMovements(
   options: PostMovementsOptions = {},
 ): Promise<MovementDto[]> {
   const { companyId, userId } = ctx;
-  const movements = inputs.map((input) => movementInputSchema.parse(input));
+  const movements = inputs.map((input) =>
+  usesVerifiedTransferQuantity(input, options)
+    ? verifiedTransferMovementSchema.parse(input)
+    : movementInputSchema.parse(input),
+);
   if (movements.length === 0) return [];
 
   // 1. Everything must belong to the caller's company.
@@ -141,7 +162,41 @@ export async function postMovements(
   }
 
   // 3. Convert every entry to what is stored.
-  const resolved: ResolvedQuantities[] = movements.map((m) => resolveQuantities(itemById.get(m.itemId)!, m));
+  const resolved: ResolvedQuantities[] = movements.map((m) => {
+    const item = itemById.get(m.itemId)!;
+
+    if (!usesVerifiedTransferQuantity(m, options)) {
+      return resolveQuantities(item, m);
+    }
+
+    const enteredQuantity = new Prisma.Decimal(
+      m.enteredQuantity!,
+    );
+
+    const enteredUnit = normalizeUnit(m.enteredUnit!);
+
+    const quantity = resolveQuantities(item, {
+      quantityBase: m.quantityBase,
+      pieces: m.pieces,
+      weightKg: m.weightKg,
+    });
+
+    if (
+      enteredUnit !== normalizeUnit(item.baseUnit) ||
+      !enteredQuantity.equals(quantity.quantityBase)
+    ) {
+      throw new HttpError(
+        400,
+        'Verified transfer quantities do not match',
+      );
+    }
+
+    return {
+      ...quantity,
+      enteredQuantity,
+      enteredUnit,
+    };
+  });
 
   // 4. Lock every affected bucket in a stable order.
   const buckets = new Map<string, Bucket>();

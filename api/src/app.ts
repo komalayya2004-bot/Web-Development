@@ -5,6 +5,7 @@ import { errorHandler } from './lib/http-error.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { productsRouter } from './modules/items/products.routes.js';
 import { ledgerRouter } from './modules/ledger/ledger.routes.js';
+import { transfersRouter } from './modules/transfers/transfers.routes.js';
 import { unitsRouter } from './modules/units/units.routes.js';
 import { cuttingRouter } from './modules/cutting/cutting.routes.js';
 import { regradesRouter } from './modules/grades/regrades.routes.js';
@@ -19,6 +20,7 @@ export function createApp() {
   app.use(express.json());
 
   const v1 = express.Router();
+
   v1.use(healthRouter);
   v1.use(authRouter);
   v1.use(productsRouter);
@@ -28,6 +30,8 @@ export function createApp() {
   v1.use(reportsRouter);
   v1.use(importsRouter);
   v1.use(ledgerRouter);
+  v1.use(transfersRouter);
+
   app.use('/api/v1', v1);
 
   app.use('/api', (_req, res) => {

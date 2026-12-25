@@ -23,6 +23,9 @@ model Company {
   offcuts    Offcut[]
   importRuns ImportRun[]
   counts     Count[]
+  transfers             Transfer[]
+  transferLines         TransferLine[]
+  transferDiscrepancies TransferDiscrepancy[]
 }
 
 enum SiteType {
@@ -45,6 +48,8 @@ model Site {
   users     UserSite[]
   offcuts   Offcut[]
   counts    Count[]
+  outgoingTransfers Transfer[] @relation("TransferSource")
+  incomingTransfers Transfer[] @relation("TransferDestination")
 
   @@index([companyId])
 }
@@ -77,6 +82,11 @@ model User {
   importRuns     ImportRun[]
   countsCounted  Count[]     @relation("CountCountedBy")
   countsApproved Count[]     @relation("CountApprovedBy")
+  createdTransfers    Transfer[]            @relation("TransferCreator")
+  dispatchedTransfers Transfer[]            @relation("TransferDispatcher")
+  receivedTransfers   Transfer[]            @relation("TransferReceiver")
+  raisedDiscrepancies TransferDiscrepancy[] @relation("DiscrepancyRaisedBy")
+  closedDiscrepancies TransferDiscrepancy[] @relation("DiscrepancyClosedBy")
 
   @@index([companyId])
 }
@@ -121,6 +131,7 @@ model Item {
   units     ItemUnit[]
   offcuts   Offcut[]
   counts    Count[]
+  transferLines TransferLine[]
 
   @@unique([companyId, code])
 }
@@ -200,23 +211,141 @@ model Movement {
   unitCost           Decimal?          @db.Decimal(18, 4)
   // PO number, delivery slip, etc.
   reference          String?
-  reversesMovementId String?           @db.Uuid
-  // The transfer this movement belongs to. No foreign key yet: the Transfer
-  // model is added by the transfers module.
-  transferId         String?           @db.Uuid
-  actorId            String            @db.Uuid
-  createdAt          DateTime          @default(now())
+  reversesMovementId String?      @db.Uuid
+  // The transfer this immutable movement belongs to.
+  transferId         String?      @db.Uuid
+  actorId            String       @db.Uuid
+  createdAt          DateTime     @default(now())
 
-  company    Company    @relation(fields: [companyId], references: [id])
-  item       Item       @relation(fields: [itemId], references: [id])
-  site       Site       @relation(fields: [siteId], references: [id])
-  actor      User       @relation(fields: [actorId], references: [id])
-  reverses   Movement?  @relation("MovementReversal", fields: [reversesMovementId], references: [id], onDelete: Restrict)
-  reversedBy Movement[] @relation("MovementReversal")
-  offcuts    Offcut[]
+  company                 Company              @relation(fields: [companyId], references: [id])
+  item                    Item                 @relation(fields: [itemId], references: [id])
+  site                    Site                 @relation(fields: [siteId], references: [id])
+  actor                   User                 @relation(fields: [actorId], references: [id])
+  reverses                Movement?            @relation("MovementReversal", fields: [reversesMovementId], references: [id], onDelete: Restrict)
+  reversedBy              Movement[]           @relation("MovementReversal")
+  transfer                Transfer?            @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  transferLossDiscrepancy TransferDiscrepancy? @relation("DiscrepancyLossMovement")
+  offcuts Offcut[]
 
   @@index([companyId, itemId, siteId, grade])
   @@index([transferId])
+}
+
+enum TransferStatus {
+  DRAFT
+  DISPATCHED
+  RECEIVED
+}
+
+enum TransferDiscrepancyStatus {
+  OPEN
+  CLOSED
+}
+
+model Transfer {
+  lines             TransferLine[]
+  movements         Movement[]
+  id                String         @id @default(uuid()) @db.Uuid
+  companyId         String         @db.Uuid
+  sourceSiteId      String         @db.Uuid
+  destinationSiteId String         @db.Uuid
+  status            TransferStatus @default(DRAFT)
+
+  transferNumber  String
+  truckNumber     String?
+  driverName      String?
+  weighbridgeSlip String?
+  notes           String?
+
+  createdById    String  @db.Uuid
+  dispatchedById String? @db.Uuid
+  receivedById   String? @db.Uuid
+
+  createdAt    DateTime  @default(now())
+  dispatchedAt DateTime?
+  receivedAt   DateTime?
+
+  company         Company @relation(fields: [companyId], references: [id])
+  sourceSite      Site    @relation("TransferSource", fields: [sourceSiteId], references: [id])
+  destinationSite Site    @relation("TransferDestination", fields: [destinationSiteId], references: [id])
+
+  createdBy    User  @relation("TransferCreator", fields: [createdById], references: [id])
+  dispatchedBy User? @relation("TransferDispatcher", fields: [dispatchedById], references: [id])
+  receivedBy   User? @relation("TransferReceiver", fields: [receivedById], references: [id])
+
+  @@unique([companyId, transferNumber])
+  @@index([companyId, status])
+  @@index([companyId, sourceSiteId])
+  @@index([companyId, destinationSiteId])
+}
+
+model TransferLine {
+  id         String     @id @default(uuid()) @db.Uuid
+  companyId  String     @db.Uuid
+  transferId String     @db.Uuid
+  itemId     String     @db.Uuid
+  grade      StockGrade @default(GOOD)
+
+  dispatchedQuantity Decimal  @db.Decimal(18, 3)
+  receivedQuantity   Decimal? @db.Decimal(18, 3)
+
+  enteredQuantity Decimal @db.Decimal(18, 3)
+  enteredUnit     String
+
+  receivedEnteredQuantity Decimal? @db.Decimal(18, 3)
+  receivedEnteredUnit     String?
+
+  dispatchedPieces Int?
+  receivedPieces   Int?
+  discrepancy      TransferDiscrepancy?
+
+  dispatchedWeightKg Decimal? @db.Decimal(18, 3)
+  receivedWeightKg   Decimal? @db.Decimal(18, 3)
+
+  createdAt DateTime @default(now())
+
+  company  Company  @relation(fields: [companyId], references: [id])
+  transfer Transfer @relation(fields: [transferId], references: [id])
+  item     Item     @relation(fields: [itemId], references: [id])
+
+  @@unique([transferId, itemId, grade])
+  @@index([companyId, transferId])
+  @@index([companyId, itemId])
+}
+
+model TransferDiscrepancy {
+  id             String                    @id @default(uuid()) @db.Uuid
+  companyId      String                    @db.Uuid
+  transferLineId String                    @unique @db.Uuid
+  status         TransferDiscrepancyStatus @default(OPEN)
+
+  quantityDifference Decimal  @db.Decimal(18, 3)
+  piecesDifference   Int?
+  weightDifferenceKg Decimal? @db.Decimal(18, 3)
+
+  reason         String
+  supervisorNote String?
+
+  raisedById String   @db.Uuid
+  raisedAt   DateTime @default(now())
+
+  closedById    String?   @db.Uuid
+  closedAt      DateTime?
+  closureReason String?
+
+  lossMovementId String? @unique @db.Uuid
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  transferLine TransferLine @relation(fields: [transferLineId], references: [id])
+
+  raisedBy User @relation("DiscrepancyRaisedBy", fields: [raisedById], references: [id])
+
+  closedBy User? @relation("DiscrepancyClosedBy", fields: [closedById], references: [id])
+
+  lossMovement Movement? @relation("DiscrepancyLossMovement", fields: [lossMovementId], references: [id])
+
+  @@index([companyId, status])
 }
 
 enum OffcutStatus {
