@@ -18,7 +18,9 @@ model Company {
   sites     Site[]
   users     User[]
   items     Item[]
+  itemUnits ItemUnit[]
   movements Movement[]
+  counts    Count[]
 }
 
 enum SiteType {
@@ -39,6 +41,7 @@ model Site {
   company   Company    @relation(fields: [companyId], references: [id])
   movements Movement[]
   users     UserSite[]
+  counts    Count[]
 
   @@index([companyId])
 }
@@ -65,9 +68,11 @@ model User {
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
 
-  company   Company    @relation(fields: [companyId], references: [id])
-  movements Movement[]
-  sites     UserSite[]
+  company        Company    @relation(fields: [companyId], references: [id])
+  movements      Movement[]
+  sites          UserSite[]
+  countsCounted  Count[]    @relation("CountCountedBy")
+  countsApproved Count[]    @relation("CountApprovedBy")
 
   @@index([companyId])
 }
@@ -85,23 +90,51 @@ model UserSite {
 }
 
 model Item {
-  id        String   @id @default(uuid()) @db.Uuid
-  companyId String   @db.Uuid
-  code      String
-  name      String
-  category  String?
-  brand     String?
+  id               String   @id @default(uuid()) @db.Uuid
+  companyId        String   @db.Uuid
+  code             String
+  name             String
+  category         String?
+  brand            String?
   // KG, NOS, BAG, BOX, SQFT, LTR, MTR, ...
-  baseUnit  String
-  active    Boolean  @default(true)
+  baseUnit         String
+  active           Boolean  @default(true)
   // Transfers of these items (steel, cement) must start from a YARD site.
-  yardOnlyTransfer Boolean @default(false)
-  createdAt DateTime @default(now())
+  yardOnlyTransfer Boolean  @default(false)
+  // Steel (BRD R28): both pieces and weight are kept. Base unit must be KG.
+  isSteel          Boolean  @default(false)
+  // Standard bar or pipe length in metres. Null = rule 2 default by category
+  // (12 m for TMT bars, 6 m for pipes).
+  standardLengthM  Decimal? @db.Decimal(10, 3)
+  // Standard steel weight per metre for this brand and diameter.
+  kgPerMetre       Decimal? @db.Decimal(10, 4)
+  createdAt        DateTime @default(now())
 
   company   Company    @relation(fields: [companyId], references: [id])
   movements Movement[]
+  units     ItemUnit[]
+  counts    Count[]
 
   @@unique([companyId, code])
+}
+
+// Other units an item can be entered or shown in (BRD R6), per item because
+// conversions differ by brand. 1 unit = factorToBase x the item's base unit.
+// The base unit itself is never stored here; its factor is always 1.
+model ItemUnit {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @db.Uuid
+  itemId       String   @db.Uuid
+  // BAG, BUNDLE, NOS, MTR, ... (upper case)
+  unit         String
+  factorToBase Decimal  @db.Decimal(18, 6)
+  createdAt    DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id])
+  item    Item    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, unit])
+  @@index([companyId])
 }
 
 enum MovementType {
@@ -161,4 +194,38 @@ model Movement {
 
   @@index([companyId, itemId, siteId, grade])
   @@index([transferId])
+}
+
+enum CountStatus {
+  // Counted quantity differs from the ledger; waiting for approval.
+  PENDING
+  // Counted quantity equals the ledger; nothing to post.
+  NO_DIFFERENCE
+  // Approved: the difference was posted as a COUNT_ADJUSTMENT movement.
+  APPROVED
+}
+
+// A stock count of one item at one site (GOOD grade). Schema only, for
+// counts.service.ts; routes and the rest of the workflow belong to the Counts module.
+model Count {
+  id              String      @id @default(uuid()) @db.Uuid
+  companyId       String      @db.Uuid
+  itemId          String      @db.Uuid
+  siteId          String      @db.Uuid
+  countedQuantity Decimal     @db.Decimal(18, 3)
+  // Ledger quantity when the count was recorded.
+  systemQuantity  Decimal     @db.Decimal(18, 3)
+  status          CountStatus
+  countedById     String      @db.Uuid
+  approvedById    String?     @db.Uuid
+  approvedAt      DateTime?
+  createdAt       DateTime    @default(now())
+
+  company    Company @relation(fields: [companyId], references: [id])
+  item       Item    @relation(fields: [itemId], references: [id])
+  site       Site    @relation(fields: [siteId], references: [id])
+  countedBy  User    @relation("CountCountedBy", fields: [countedById], references: [id])
+  approvedBy User?   @relation("CountApprovedBy", fields: [approvedById], references: [id])
+
+  @@index([companyId])
 }

@@ -23,7 +23,7 @@ export interface Tenant {
 
 /** Movement rows reject DELETE (trigger), so clean up with TRUNCATE, which row-level triggers do not fire on. */
 export async function resetDatabase() {
-  await prisma.$executeRawUnsafe('TRUNCATE "Movement", "UserSite", "Item", "Site", "User", "Company" CASCADE');
+  await prisma.$executeRawUnsafe('TRUNCATE "Movement", "ItemUnit", "UserSite", "Item", "Site", "User", "Company" CASCADE');
 }
 
 /** Creates a company with one yard, its "In transit" site, one item and one active user, and logs that user in. */
