@@ -405,6 +405,9 @@ describe('Transfers dispatch service', () => {
         category: 'Steel',
         baseUnit: 'KG',
         yardOnlyTransfer: true,
+        isSteel: true,
+        standardLengthM: 10,
+        kgPerMetre: 1,
       },
     });
 

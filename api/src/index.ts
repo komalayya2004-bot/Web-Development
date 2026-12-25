@@ -4,6 +4,7 @@ import { createApp } from './app.js';
 import { config } from './config.js';
 import { prisma } from './lib/prisma.js';
 import { redis } from './lib/redis.js';
+import { closeImportQueues, startImportWorker } from './workers/import.worker.js';
 
 const app = createApp();
 const httpServer = createServer(app);
@@ -19,6 +20,9 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => console.log(`[socket] disconnected ${socket.id}`));
 });
 
+// Runs queued data imports in this process.
+const importWorker = startImportWorker();
+
 httpServer.listen(config.port, () => {
   console.log(`StockRoom API listening on http://localhost:${config.port}`);
 });
@@ -27,6 +31,8 @@ async function shutdown(signal: string) {
   console.log(`Received ${signal}, shutting down`);
   io.close();
   httpServer.close();
+  await importWorker.close();
+  await closeImportQueues();
   await Promise.allSettled([prisma.$disconnect(), redis.quit()]);
   process.exit(0);
 }

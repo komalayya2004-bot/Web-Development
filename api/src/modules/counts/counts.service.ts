@@ -49,7 +49,7 @@ export async function createCount(
         status: difference.isZero()
           ? CountStatus.NO_DIFFERENCE
           : CountStatus.PENDING,
-        createdById: ctx.userId,
+        countedById: ctx.userId,
       },
     });
   }, TX_OPTIONS);

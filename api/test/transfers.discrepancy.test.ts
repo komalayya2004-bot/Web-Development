@@ -229,6 +229,9 @@ async function openSteelDiscrepancy(
       category: 'Steel',
       baseUnit: 'KG',
       yardOnlyTransfer: true,
+      isSteel: true,
+      standardLengthM: 10,
+      kgPerMetre: 1,
     },
   });
 

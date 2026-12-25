@@ -210,7 +210,7 @@ async function validateTransferItems(
 
     const category = item.category?.trim().toLowerCase();
 
-    const isSteel = category === 'steel';
+    const isSteel = item.isSteel || category === 'steel';
     const isCement = category === 'cement';
 
     if (
@@ -1211,9 +1211,7 @@ function assertSteelWeightTolerance(
 ): void {
   const line = discrepancy.transferLine;
 
-  const isSteel =
-    line.item.category?.trim().toLowerCase() ===
-    'steel';
+  const isSteel = line.item.isSteel;
 
   if (!isSteel) {
     return;
