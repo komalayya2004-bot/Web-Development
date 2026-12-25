@@ -1,5 +1,8 @@
-
-import { StockGrade } from '@prisma/client';
+import {
+  StockGrade,
+  TransferStatus,
+  TransferDiscrepancyStatus,
+} from '@prisma/client';
 import { z } from 'zod';
 
 const MAX_ABS = 1e15;
@@ -157,4 +160,43 @@ export type ReceiveTransferInput = z.infer<
 
 export type CloseDiscrepancyInput = z.infer<
   typeof closeDiscrepancySchema
+>;
+
+// Pagination for transfer retrieval.
+const paginationSchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+
+  offset: z.coerce.number().int().min(0).max(100000).default(0),
+});
+
+// GET /api/v1/transfers
+export const listTransfersQuerySchema = paginationSchema
+  .extend({
+    status: z.nativeEnum(TransferStatus).optional(),
+
+    sourceSiteId: z.string().uuid().optional(),
+
+    destinationSiteId: z.string().uuid().optional(),
+
+    itemId: z.string().uuid().optional(),
+  })
+  .strict();
+
+// GET /api/v1/transfers/discrepancies
+export const listDiscrepanciesQuerySchema = paginationSchema
+  .extend({
+    status: z.nativeEnum(TransferDiscrepancyStatus).optional(),
+
+    transferId: z.string().uuid().optional(),
+
+    itemId: z.string().uuid().optional(),
+  })
+  .strict();
+
+export type ListTransfersQuery = z.infer<
+  typeof listTransfersQuerySchema
+>;
+
+export type ListDiscrepanciesQuery = z.infer<
+  typeof listDiscrepanciesQuerySchema
 >;
