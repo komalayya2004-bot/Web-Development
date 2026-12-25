@@ -38,6 +38,7 @@ import {
 } from '../src/modules/transfers/transfers.service.js';
 
 import {
+  assertSafeTestDatabase,
   createTenant,
   resetDatabase,
   type Tenant,
@@ -288,12 +289,7 @@ describe('Transfers discrepancy closure service', () => {
   beforeAll(() => {
     // Tests truncate database tables.
     // Never run against staging or production.
-    if (
-      process.env.DATABASE_URL !==
-      'postgresql://stockroom:stockroom@127.0.0.1:5432/stockroom_test'
-    ) {
-      throw new Error('Unsafe test database');
-    }
+    assertSafeTestDatabase();
 
     server = createApp().listen(0);
   });

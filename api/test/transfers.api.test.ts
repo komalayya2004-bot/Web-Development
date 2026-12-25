@@ -29,6 +29,7 @@ import { createMovement } from
   '../src/modules/ledger/ledger.service.js';
 
 import {
+  assertSafeTestDatabase,
   createTenant,
   resetDatabase,
   TEST_PASSWORD,
@@ -169,12 +170,7 @@ async function stock() {
 }
 
 beforeAll(() => {
-  if (
-    process.env.DATABASE_URL !==
-    'postgresql://stockroom:stockroom@127.0.0.1:5432/stockroom_test'
-  ) {
-    throw new Error('Unsafe test database');
-  }
+  assertSafeTestDatabase();
 
   server = createApp().listen(0);
 });
