@@ -11,6 +11,7 @@ import { regradesRouter } from './modules/grades/regrades.routes.js';
 import { reportsRouter } from './modules/reports/reports.routes.js';
 import { importsRouter } from './modules/loader/import.routes.js';
 import { healthRouter } from './routes/health.js';
+import { countsRouter } from './modules/counts/counts.routes.js';
 
 export function createApp() {
   const app = express();
@@ -19,6 +20,7 @@ export function createApp() {
   app.use(express.json());
 
   const v1 = express.Router();
+  v1.use(countsRouter);
   v1.use(healthRouter);
   v1.use(authRouter);
   v1.use(productsRouter);
