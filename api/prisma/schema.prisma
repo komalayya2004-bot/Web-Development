@@ -22,6 +22,7 @@ model Company {
   movements  Movement[]
   offcuts    Offcut[]
   importRuns ImportRun[]
+  counts     Count[]
 }
 
 enum SiteType {
@@ -43,6 +44,7 @@ model Site {
   movements Movement[]
   users     UserSite[]
   offcuts   Offcut[]
+  counts    Count[]
 
   @@index([companyId])
 }
@@ -69,10 +71,12 @@ model User {
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
 
-  company    Company     @relation(fields: [companyId], references: [id])
-  movements  Movement[]
-  sites      UserSite[]
-  importRuns ImportRun[]
+  company        Company     @relation(fields: [companyId], references: [id])
+  movements      Movement[]
+  sites          UserSite[]
+  importRuns     ImportRun[]
+  countsCounted  Count[]     @relation("CountCountedBy")
+  countsApproved Count[]     @relation("CountApprovedBy")
 
   @@index([companyId])
 }
@@ -116,6 +120,7 @@ model Item {
   movements Movement[]
   units     ItemUnit[]
   offcuts   Offcut[]
+  counts    Count[]
 
   @@unique([companyId, code])
 }
@@ -315,4 +320,38 @@ model ImportRow {
   run ImportRun @relation(fields: [runId], references: [id], onDelete: Cascade)
 
   @@unique([runId, rowNumber])
+}
+
+enum CountStatus {
+  // Counted quantity differs from the ledger; waiting for approval.
+  PENDING
+  // Counted quantity equals the ledger; nothing to post.
+  NO_DIFFERENCE
+  // Approved: the difference was posted as a COUNT_ADJUSTMENT movement.
+  APPROVED
+}
+
+// A stock count of one item at one site (GOOD grade). Schema only, for
+// counts.service.ts; routes and the rest of the workflow belong to the Counts module.
+model Count {
+  id              String      @id @default(uuid()) @db.Uuid
+  companyId       String      @db.Uuid
+  itemId          String      @db.Uuid
+  siteId          String      @db.Uuid
+  countedQuantity Decimal     @db.Decimal(18, 3)
+  // Ledger quantity when the count was recorded.
+  systemQuantity  Decimal     @db.Decimal(18, 3)
+  status          CountStatus
+  countedById     String      @db.Uuid
+  approvedById    String?     @db.Uuid
+  approvedAt      DateTime?
+  createdAt       DateTime    @default(now())
+
+  company    Company @relation(fields: [companyId], references: [id])
+  item       Item    @relation(fields: [itemId], references: [id])
+  site       Site    @relation(fields: [siteId], references: [id])
+  countedBy  User    @relation("CountCountedBy", fields: [countedById], references: [id])
+  approvedBy User?   @relation("CountApprovedBy", fields: [approvedById], references: [id])
+
+  @@index([companyId])
 }
