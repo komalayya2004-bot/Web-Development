@@ -1,7 +1,7 @@
 ﻿
 # StockRoom - Transfer Workflow
 
-**Version:** 1.1
+**Version:** 1.2
 **Owner:** Deep Sawant
 **Module:** Transfers
 **Milestone:** Week 3
@@ -213,44 +213,37 @@ The existing stock endpoint returns numeric quantities.
 
 ## 10. Automated Test Results
 
-Test date: 25 December 2026
+Test date: 27 December 2026
 
-Environment: Isolated local PostgreSQL and Redis
-test environment.
+Environment: Isolated local PostgreSQL and Redis.
 
-| Test suite | Passed |
-|---|---:|
-| Transfer schema validation | 22 |
-| Transfer dispatch | 15 |
-| Transfer receipt | 18 |
-| Transfer discrepancy closure | 20 |
-| Transfer HTTP API | 15 |
-| Ledger API | 12 |
-| Authentication and products | 10 |
-| Ledger workflow | 8 |
-| Health endpoint | 1 |
-| Total | 121 |
+| Verification | Result |
+|---|---|
+| Automated test files | 13/13 passed |
+| Full regression suite | 184/184 passed |
+| Transfer-specific tests | 91/91 passed |
+| Failed tests | 0 |
+| TypeScript build | PASS |
+| Git whitespace check | PASS |
 
-- TypeScript build: PASS
-- Test files: 9/9 passed
-- Automated tests: 121/121 passed
-- Transfer-specific tests: 90/90 passed
-- Failed tests: 0
-- Full test duration: 32.39 seconds
+Additional validation:
+- Internal-only dual quantity inputs.
+- Quantity conversion tolerance of 0.001.
+- Public ledger API restrictions.
+- Steel weight and piece balance protection.
+- Alternate-unit dispatch and receipt.
+- Discrepancy closure using the base unit.
+- Steel weight discrepancy tolerance of 0.5%.
 
-These results apply to the tested local feature branch
-before synchronization with subsequent team changes.
+GitHub CI, team approval and staging verification
+remain pending.
 
 ## 11. Known Limitations and Follow-up Work
 
 - Project reservation protection and automatic expiry
   require integration with the reservation feature.
-- Item-specific unit conversions require integration
-  with Item Master. Current transfers use base units.
 - Independent steel piece and weight reconciliation
   requires additional validation and integration.
-- Transit consistency indicators currently validate
-  base quantities, not all secondary dimensions.
 - Generic ledger reversal restrictions for transfer-linked
   movements require further coordination.
 - Supervisor note authorship requires stronger
