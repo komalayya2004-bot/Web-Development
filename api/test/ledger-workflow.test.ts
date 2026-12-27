@@ -170,6 +170,196 @@ describe('ledger: shared pieces for transfers', () => {
     expect(await prisma.movement.count()).toBe(1);
   });
 
+  it.each([10, 10.001])(
+    'accepts verified transfer quantities within tolerance: %s',
+    async (quantityBase) => {
+      const transferId = await createTestTransfer();
+
+      await prisma.itemUnit.create({
+        data: {
+          companyId: a.companyId,
+          itemId: a.itemId,
+          unit: 'PACK',
+          factorToBase: 5,
+        },
+      });
+
+      const [movement] = await post(
+        [{
+          itemId: a.itemId,
+          siteId: a.transitSiteId,
+          type: MovementType.TRANSFER_OUT,
+          transferId,
+          quantityBase,
+          enteredQuantity: 2,
+          enteredUnit: 'PACK',
+        }],
+        WORKFLOW,
+      );
+
+      expect(movement.quantityBase).toBe(quantityBase);
+      expect(movement.enteredQuantity).toBe(2);
+      expect(movement.enteredUnit).toBe('PACK');
+    },
+  );
+
+  it('rejects verified transfer quantities outside tolerance', async () => {
+    const transferId = await createTestTransfer();
+
+    await prisma.itemUnit.create({
+      data: {
+        companyId: a.companyId,
+        itemId: a.itemId,
+        unit: 'PACK',
+        factorToBase: 5,
+      },
+    });
+
+    await expect(
+      post(
+        [{
+          itemId: a.itemId,
+          siteId: a.transitSiteId,
+          type: MovementType.TRANSFER_OUT,
+          transferId,
+          quantityBase: 10.002,
+          enteredQuantity: 2,
+          enteredUnit: 'PACK',
+        }],
+        WORKFLOW,
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'Verified transfer quantities do not match',
+    });
+
+    expect(
+      await prisma.movement.count({ where: { transferId } }),
+    ).toBe(0);
+  });
+
+  it('rejects dual quantities without workflow permission', async () => {
+    const transferId = await createTestTransfer();
+
+    await expect(
+      post([{
+        itemId: a.itemId,
+        siteId: a.siteId,
+        type: MovementType.TRANSFER_OUT,
+        transferId,
+        quantityBase: -10,
+        enteredQuantity: -10,
+        enteredUnit: 'BOX',
+      }]),
+    ).rejects.toThrow();
+
+    expect(
+      await prisma.movement.count({ where: { transferId } }),
+    ).toBe(0);
+  });
+
+  it('rejects dual quantities through the public movements API', async () => {
+    const res = await request(server)
+      .post('/api/v1/movements')
+      .set(a.headers)
+      .send({
+        itemId: a.itemId,
+        siteId: a.siteId,
+        type: 'RECEIPT',
+        quantityBase: 10,
+        enteredQuantity: 10,
+        enteredUnit: 'BOX',
+      });
+
+    expect(res.status).toBe(400);
+    expect(await prisma.movement.count()).toBe(1);
+  });
+
+  it('accepts measured steel weight and matching base quantity', async () => {
+    const steel = await prisma.item.create({
+      data: {
+        companyId: a.companyId,
+        code: 'TEST-STEEL',
+        name: 'Test Steel Bar',
+        category: 'Steel',
+        baseUnit: 'KG',
+        isSteel: true,
+        standardLengthM: 12,
+        kgPerMetre: 0.888,
+      },
+    });
+
+    const transferId = await createTestTransfer();
+
+    const [movement] = await post(
+      [{
+        itemId: steel.id,
+        siteId: a.transitSiteId,
+        type: MovementType.TRANSFER_OUT,
+        transferId,
+        quantityBase: 100,
+        enteredQuantity: 100,
+        enteredUnit: 'KG',
+        weightKg: 100,
+        pieces: 10,
+      }],
+      WORKFLOW,
+    );
+
+    expect(movement.quantityBase).toBe(100);
+    expect(movement.weightKg).toBe(100);
+    expect(movement.pieces).toBe(10);
+  });
+
+  it('prevents negative steel pieces during a transfer', async () => {
+    const steel = await prisma.item.create({
+      data: {
+        companyId: a.companyId,
+        code: 'TEST-STEEL',
+        name: 'Test Steel Bar',
+        category: 'Steel',
+        baseUnit: 'KG',
+        isSteel: true,
+        standardLengthM: 12,
+        kgPerMetre: 0.888,
+      },
+    });
+
+    await post([{
+      itemId: steel.id,
+      siteId: a.siteId,
+      type: MovementType.OPENING,
+      weightKg: 200,
+      pieces: 10,
+    }]);
+
+    const transferId = await createTestTransfer();
+
+    await expect(
+      post(
+        [{
+          itemId: steel.id,
+          siteId: a.siteId,
+          type: MovementType.TRANSFER_OUT,
+          transferId,
+          quantityBase: -100,
+          enteredQuantity: -100,
+          enteredUnit: 'KG',
+          weightKg: -100,
+          pieces: -11,
+        }],
+        WORKFLOW,
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'Insufficient pieces',
+    });
+
+    expect(
+      await prisma.movement.count({ where: { transferId } }),
+    ).toBe(0);
+  });
+
   it('does not list the TRANSIT site in stock "sites"', async () => {
     await dispatch(10, await createTestTransfer());
 

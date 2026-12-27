@@ -5,7 +5,7 @@ import { HttpError, notFound } from '../../lib/http-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { movementInputSchema, type CreateMovementInput, type ListMovementsQuery } from './ledger.schemas.js';
 import type { RequestContext } from '../auth/request-context.js';
-import { displayNumber, fromBase, normalizeUnit, resolveQuantities, type ResolvedQuantities } from '../units/units.service.js';
+import { displayNumber, fromBase, normalizeUnit, resolveQuantities, toBase, type ResolvedQuantities } from '../units/units.service.js';
 import { verifiedTransferMovementSchema } from './ledger.schemas.js';
 
 // 50+ concurrent writers on one stock bucket queue on the advisory lock, so
@@ -181,9 +181,13 @@ export async function postMovements(
       weightKg: m.weightKg,
     });
 
+   // Independently verify the entered quantity against the base quantity.
+    const convertedBase = toBase(item, enteredQuantity, enteredUnit);
+
     if (
-      enteredUnit !== normalizeUnit(item.baseUnit) ||
-      !enteredQuantity.equals(quantity.quantityBase)
+      convertedBase.isZero() ||
+      convertedBase.isNegative() !== quantity.quantityBase.isNegative() ||
+      convertedBase.minus(quantity.quantityBase).abs().greaterThan('0.001')
     ) {
       throw new HttpError(
         400,

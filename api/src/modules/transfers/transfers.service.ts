@@ -13,6 +13,7 @@ import { HttpError, notFound } from '../../lib/http-error.js';
 import type { RequestContext } from '../auth/request-context.js';
 
 import { postMovements } from '../ledger/ledger.service.js';
+import { toBase } from '../units/units.service.js';
 import { getTransitSite } from '../ledger/transit-site.js';
 
 import {
@@ -171,6 +172,14 @@ async function validateTransferItems(
       companyId: ctx.companyId,
       id: { in: itemIds },
     },
+    include: {
+      units: {
+        select: {
+          unit: true,
+          factorToBase: true,
+        },
+      },
+    },
   });
 
   if (items.length !== itemIds.length) {
@@ -243,21 +252,18 @@ async function validateTransferItems(
       );
     }
 
-    // Until the Item Master conversion service is available,
-    // accept only verified base-unit quantities.
-    if (
-      line.enteredUnit.trim().toUpperCase() !==
-      item.baseUnit.trim().toUpperCase()
-    ) {
-      throw new HttpError(
-        400,
-        `Use base unit ${item.baseUnit} for ${item.code}`,
-      );
-    }
+    // Verify entered quantities using the shared unit conversion service.
+    const convertedBase = toBase(
+      item,
+      line.enteredQuantity,
+      line.enteredUnit,
+    );
+
+    const suppliedBase = new Prisma.Decimal(line.quantityBase);
 
     if (
-      !new Prisma.Decimal(line.enteredQuantity.toString())
-        .equals(line.quantityBase.toString())
+      convertedBase.isZero() ||
+      convertedBase.minus(suppliedBase).abs().greaterThan('0.001')
     ) {
       throw new HttpError(
         400,
@@ -495,7 +501,16 @@ async function validateReceiptTransfer(
       destinationSite: true,
       lines: {
         include: {
-          item: true,
+          item: {
+            include: {
+              units: {
+                select: {
+                  unit: true,
+                  factorToBase: true,
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -611,17 +626,17 @@ function validateReceiptLines(
       );
     }
 
-    if (
-      received.receivedEnteredUnit.trim().toUpperCase() !==
-      line.enteredUnit.trim().toUpperCase()
-    ) {
-      throw new HttpError(
-        400,
-        `Use dispatched unit ${line.enteredUnit} for ${line.item.code}`,
-      );
-    }
+    // Validate receipt quantities against the item's allowed units.
+    const convertedBase = toBase(
+      line.item,
+      enteredQuantity,
+      received.receivedEnteredUnit,
+    );
 
-    if (!quantity.equals(enteredQuantity)) {
+    if (
+      convertedBase.isZero() !== quantity.isZero() ||
+      convertedBase.minus(quantity).abs().greaterThan('0.001')
+    ) {
       throw new HttpError(
         400,
         'Received base quantity does not match entered quantity',
@@ -693,7 +708,7 @@ function validateReceiptLines(
         line.dispatchedWeightKg.minus(receivedWeight);
 
       if (
-        line.enteredUnit.trim().toUpperCase() === 'KG' &&
+        line.item.baseUnit.trim().toUpperCase() === 'KG' &&
         !receivedWeight.equals(quantity)
       ) {
         throw new HttpError(
@@ -1413,7 +1428,7 @@ export async function closeDiscrepancy(
 
           enteredQuantity: -quantityLoss,
 
-          enteredUnit: line.enteredUnit,
+          enteredUnit: line.item.baseUnit,
 
           pieces:
             discrepancy.piecesDifference === null

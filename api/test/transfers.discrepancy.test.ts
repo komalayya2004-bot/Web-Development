@@ -365,6 +365,89 @@ describe('Transfers discrepancy closure service', () => {
     ]);
   });
 
+  it('supports alternate units through dispatch, receipt and loss closure', async () => {
+    await prisma.itemUnit.createMany({
+      data: [
+        {
+          companyId: a.companyId,
+          itemId: a.itemId,
+          unit: 'PACK',
+          factorToBase: 5,
+        },
+        {
+          companyId: a.companyId,
+          itemId: a.itemId,
+          unit: 'CASE',
+          factorToBase: 10,
+        },
+      ],
+    });
+
+    const transfer = await dispatchTransfer(sender, {
+      sourceSiteId: a.siteId,
+      destinationSiteId: showroomId,
+      lines: [{
+        itemId: a.itemId,
+        grade: StockGrade.GOOD,
+        quantityBase: 20,
+        enteredQuantity: 4,
+        enteredUnit: 'PACK',
+      }],
+    });
+
+    expect(await stock()).toEqual({
+      yard: 80,
+      showroom: 50,
+      inTransit: 20,
+    });
+
+    const received = await receiveTransfer(
+      receiver,
+      transfer.id,
+      {
+        lines: [{
+          transferLineId: transfer.lines[0].id,
+          receivedQuantity: 15,
+          receivedEnteredQuantity: 1.5,
+          receivedEnteredUnit: 'CASE',
+          discrepancyReason: 'Five boxes missing',
+        }],
+      },
+    );
+
+    const discrepancy = received.lines[0].discrepancy!;
+
+    expect(Number(discrepancy.quantityDifference)).toBe(5);
+
+    expect(await stock()).toEqual({
+      yard: 80,
+      showroom: 65,
+      inTransit: 5,
+    });
+
+    const result = await closeDiscrepancy(
+      manager,
+      discrepancy.id,
+      approval,
+    );
+
+    expect(result.status).toBe('CLOSED');
+
+    const movement = await prisma.movement.findUniqueOrThrow({
+      where: { id: result.lossMovementId! },
+    });
+
+    expect(Number(movement.quantityBase)).toBe(-5);
+    expect(Number(movement.enteredQuantity)).toBe(-5);
+    expect(movement.enteredUnit).toBe('BOX');
+
+    expect(await stock()).toEqual({
+      yard: 80,
+      showroom: 65,
+      inTransit: 0,
+    });
+  });
+
   // TEST 1
   it('allows the General Manager to close an open discrepancy', async () => {
     const { discrepancy, transfer } =
