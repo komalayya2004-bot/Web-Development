@@ -118,3 +118,27 @@ export const stockQuerySchema = z.object({
   // Optional: show every quantity in this unit (BRD R7), rounded to 3 decimals.
   unit: z.string().trim().min(1).max(50).optional(),
 });
+// Internal validation for verified transfer movements.
+// This schema must never be used by the public ledger routes.
+export const verifiedTransferMovementSchema =
+  movementObject.superRefine((m, ctx) => {
+    const isTransferMovement =
+      m.type === MovementType.TRANSFER_OUT ||
+      m.type === MovementType.TRANSFER_IN ||
+      m.type === MovementType.TRANSIT_LOSS;
+
+    if (
+      !isTransferMovement ||
+      m.transferId === undefined ||
+      m.quantityBase === undefined ||
+      m.enteredQuantity === undefined ||
+      m.enteredUnit === undefined
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Invalid verified transfer movement',
+      });
+    }
+
+    checkReasonAndCost(m, ctx);
+  });

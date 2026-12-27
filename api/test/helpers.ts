@@ -6,6 +6,23 @@ import { prisma } from '../src/lib/prisma.js';
 import { getTransitSite } from '../src/modules/ledger/transit-site.js';
 
 export const TEST_PASSWORD = 'Test@1234';
+export function assertSafeTestDatabase(): void {
+  const databaseUrl = process.env.DATABASE_URL;
+
+  const isLocalTestDatabase =
+    databaseUrl ===
+    'postgresql://stockroom:stockroom@127.0.0.1:5432/stockroom_test';
+
+  const isGitHubActionsDatabase =
+    process.env.CI === 'true' &&
+    process.env.GITHUB_ACTIONS === 'true' &&
+    databaseUrl ===
+      'postgresql://stockroom:stockroom@localhost:5432/stockroom';
+
+  if (!isLocalTestDatabase && !isGitHubActionsDatabase) {
+    throw new Error('Unsafe test database');
+  }
+}
 
 // Hashed once per test file instead of once per user, to keep tests fast.
 const passwordHash = bcrypt.hashSync(TEST_PASSWORD, 4);
@@ -23,7 +40,11 @@ export interface Tenant {
 
 /** Movement rows reject DELETE (trigger), so clean up with TRUNCATE, which row-level triggers do not fire on. */
 export async function resetDatabase() {
-  await prisma.$executeRawUnsafe('TRUNCATE "ImportRow", "ImportRun", "Offcut", "Movement", "ItemUnit", "UserSite", "Item", "Site", "User", "Company" CASCADE');
+  assertSafeTestDatabase();
+
+  await prisma.$executeRawUnsafe(
+    'TRUNCATE "ImportRow", "ImportRun", "Offcut", "Movement", "ItemUnit", "UserSite", "Item", "Site", "User", "Company" CASCADE',
+  );
 }
 
 /** Creates a company with one yard, its "In transit" site, one item and one active user, and logs that user in. */
