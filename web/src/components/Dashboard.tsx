@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { User } from '../types/api';
 import ItemMaster from '../pages/ItemMaster';
 import StockByLocation from '../pages/StockByLocation';
+import Transfers from '../pages/Transfers';
 import './Dashboard.css';
 
 interface DashboardProps {
@@ -11,7 +12,11 @@ interface DashboardProps {
   onSessionExpired: () => void;
 }
 
-type Page = 'Dashboard' | 'Item Master' | 'Stock by Location';
+type Page =
+  | 'Dashboard'
+  | 'Item Master'
+  | 'Stock by Location'
+  | 'Transfers';
 
 function Dashboard({
   user,
@@ -22,11 +27,12 @@ function Dashboard({
   const [activePage, setActivePage] =
     useState<Page>('Dashboard');
 
-  const pages: Page[] = [
-    'Dashboard',
-    'Item Master',
-    'Stock by Location',
-  ];
+const pages: Page[] = [
+  'Dashboard',
+  'Item Master',
+  'Stock by Location',
+  'Transfers',
+];
 
   return (
     <div className="dashboard-layout">
@@ -81,6 +87,14 @@ function Dashboard({
 
         {activePage === 'Stock by Location' && (
           <StockByLocation
+            token={token}
+            onSessionExpired={onSessionExpired}
+          />
+        )}
+
+        {activePage === 'Transfers' && (
+          <Transfers
+            user={user}
             token={token}
             onSessionExpired={onSessionExpired}
           />
