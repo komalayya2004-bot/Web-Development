@@ -267,11 +267,13 @@ function StockByLocation({
                 </h2>
               </div>
 
-              <div className="stat-card">
-                <h3>In Transit</h3>
-                <h2>Pending</h2>
-                <p>Transfer integration pending</p>
-              </div>
+            <div className="stat-card">
+              <h3>In Transit (Good Stock)</h3>
+              <h2 style={{ color: '#2563eb' }}>
+                {formatQuantity(stock.inTransit)} {product.baseUnit}
+              </h2>
+              <p>Includes unresolved transfer shortages</p>
+            </div>
 
             </div>
 

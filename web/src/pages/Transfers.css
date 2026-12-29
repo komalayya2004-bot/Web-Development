@@ -1,0 +1,190 @@
+.transfers-page {
+  color: #1e293b;
+}
+
+.transfer-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  background: white;
+  padding: 20px;
+  border-radius: 12px;
+  margin: 24px 0;
+}
+
+.transfer-toolbar label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.transfer-toolbar select {
+  min-width: 200px;
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: white;
+  color: #1e293b;
+}
+
+.transfers-page button {
+  background: #2563eb;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 16px;
+  cursor: pointer;
+}
+
+.transfers-page button:hover {
+  background: #1d4ed8;
+}
+
+.transfers-page button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.transfer-card {
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 16px;
+  box-shadow: 0 3px 10px #00000008;
+}
+
+.transfer-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.transfer-card h3 {
+  margin: 0 0 8px;
+}
+
+.transfer-card small {
+  color: #64748b;
+}
+
+.transfer-badge {
+  display: inline-block;
+  border-radius: 20px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.transfer-badge.draft {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.transfer-badge.dispatched {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.transfer-badge.received {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.transfer-warning {
+  color: #92400e;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.transfer-error {
+  color: #b91c1c;
+  background: #fef2f2;
+  padding: 12px;
+  border-radius: 6px;
+}
+
+.transfer-table-wrapper {
+  overflow-x: auto;
+  margin-top: 20px;
+}
+
+.transfer-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.transfer-table th {
+  background: #172554;
+  color: white;
+  text-align: left;
+  padding: 12px;
+}
+
+.transfer-table td {
+  padding: 12px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.transfer-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin: 24px 0;
+}
+.dispatch-grid {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(220px, 1fr)
+  );
+  gap: 16px;
+  margin: 20px 0;
+}
+
+.dispatch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dispatch-field label {
+  font-size: 14px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.dispatch-field input,
+.dispatch-field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: white;
+  color: #1e293b;
+  font: inherit;
+}
+
+.transfer-success {
+  background: #dcfce7;
+  color: #166534;
+  padding: 12px;
+  border-radius: 8px;
+}
+.receipt-line {
+  padding: 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  margin: 16px 0;
+}
+
+.receipt-line h4 {
+  margin-top: 0;
+}
